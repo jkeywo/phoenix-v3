@@ -1,0 +1,71 @@
+{
+    "flood-response": {
+        "title": "Flood Response",
+        "scenario": "Flood response shift",
+        "stations": {
+            "calls": "Call Operators",
+            "coordinator": "Coordinator",
+            "rescue": "Fire & Rescue",
+            "medics": "Medics",
+            "logistics": "Shelter & Logistics"
+        }
+    },
+    "trench-escort": {
+        "title": "Trench Escort",
+        "scenario": "Research submarine escort",
+        "secondShip": true,
+        "stations": {
+            "command": "Command",
+            "helm": "Helm",
+            "sonar": "Sonar",
+            "weapons": "Weapons",
+            "engineering": "Engineering"
+        }
+    },
+    "against-the-stars": {
+        "title": "Against the Stars",
+        "scenario": "The Morrow operation",
+        "secondShip": true,
+        "stations": {
+            "helm": "Helm",
+            "tactical": "Tactical",
+            "engineering": "Engineering",
+            "science": "Science",
+            "comms": "Comms"
+        },
+        "fits": {
+            "morrow-courier": "Courier",
+            "morrow-cruiser": "Cruiser",
+            "bridge": "Bridge Prototype",
+            "example-mod": "Example Mod"
+        },
+        "stationCatalog": {
+            "morrow-courier": {
+                "helm": "Helm",
+                "tactical": "Tactical",
+                "engineering": "Engineering",
+                "science": "Science",
+                "comms": "Comms"
+            },
+            "morrow-cruiser": {
+                "helm": "Helm",
+                "tactical": "Tactical",
+                "engineering": "Engineering",
+                "science": "Science",
+                "comms": "Comms"
+            },
+            "bridge": {
+                "helm": "Helm",
+                "tactical": "Tactical",
+                "engineering": "Engineering",
+                "science": "Science",
+                "comms": "Comms"
+            },
+            "example-mod": {
+                "helm": "Helm",
+                "operations": "Operations",
+                "support": "Support"
+            }
+        }
+    }
+}

@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "sets": [
+    {"name": "bc", "features": ["texture-compression-bc"], "only": ["TrenchEscortGame/Content/Paks/TrenchEscortGame-Wasm.pak"]},
+    {"name": "astc", "features": ["texture-compression-astc"], "folder": "ASTC", "files": ["TrenchEscortGame/Content/Paks/ASTC/TrenchEscortGame-Wasm_ASTC.pak"]}
+  ]
+}

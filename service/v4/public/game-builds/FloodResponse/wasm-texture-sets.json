@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "sets": [
+    {"name": "bc", "features": ["texture-compression-bc"], "only": ["FloodResponseGame/Content/Paks/FloodResponseGame-Wasm.pak"]},
+    {"name": "astc", "features": ["texture-compression-astc"], "folder": "ASTC", "files": ["FloodResponseGame/Content/Paks/ASTC/FloodResponseGame-Wasm_ASTC.pak"]}
+  ]
+}

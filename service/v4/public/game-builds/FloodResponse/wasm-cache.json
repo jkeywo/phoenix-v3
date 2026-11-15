@@ -1,0 +1,7 @@
+[
+  {"url": "Engine/Config/StagedBuild_FloodResponseGame.ini", "size": 3, "sha1": "57218c316b6921e2cd61027a2387edc31a2d9471", "br": 0},
+  {"url": "Engine/Content/Renderer/TessellationTable.bin", "size": 259568, "sha1": "3a3402ca2d3531ab8352c818ea1181288bd78c72", "br": 118561},
+  {"url": "FloodResponseGame/Binaries/Wasm/FloodResponseGame.js", "size": 465332, "sha1": "c23b2a958a2479d3106b755a0cb4702559831d5a", "br": 92430},
+  {"url": "FloodResponseGame/Binaries/Wasm/FloodResponseGame.wasm", "size": 203486006, "sha1": "927601328710046d8155abecc5df3da35b538f66", "br": 41431184, "code": "001aed17eb501c91a963aa3c3a055fa509722bf6"},
+  {"url": "FloodResponseGame/Content/Paks/FloodResponseGame-Wasm.pak", "size": 31690834, "sha1": "a5e686008e83f99ba3e66a5fbb4cbcf34b216c13", "br": 26154671}
+]

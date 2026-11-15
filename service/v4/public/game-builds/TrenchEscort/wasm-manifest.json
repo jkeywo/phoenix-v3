@@ -1,0 +1,6 @@
+[
+  {"path": "/Engine/Config/StagedBuild_TrenchEscortGame.ini", "url": "Engine/Config/StagedBuild_TrenchEscortGame.ini", "size": 3, "sha1": "57218c316b6921e2cd61027a2387edc31a2d9471"},
+  {"path": "/Engine/Content/Renderer/TessellationTable.bin", "url": "Engine/Content/Renderer/TessellationTable.bin", "size": 259568, "sha1": "3a3402ca2d3531ab8352c818ea1181288bd78c72"},
+  {"path": "/TrenchEscortGame/Content/Paks/ASTC/TrenchEscortGame-Wasm_ASTC.pak", "url": "TrenchEscortGame/Content/Paks/ASTC/TrenchEscortGame-Wasm_ASTC.pak", "size": 31625676, "sha1": "c33d3e453b030551eb42453d1070493b8c43272d", "set": "astc"},
+  {"path": "/TrenchEscortGame/Content/Paks/TrenchEscortGame-Wasm.pak", "url": "TrenchEscortGame/Content/Paks/TrenchEscortGame-Wasm.pak", "size": 31717286, "sha1": "d4804d8f0918d7fbb3adfe0dc7d62a914eb1e31a", "set": "bc"}
+]

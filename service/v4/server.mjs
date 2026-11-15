@@ -1,11 +1,21 @@
 import http from "node:http";
-import { createReadStream, statSync, existsSync, realpathSync } from "node:fs";
+import https from "node:https";
+import { createReadStream, statSync, existsSync, realpathSync, readFileSync } from "node:fs";
 import { resolve, extname, sep } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { WebSocketServer, WebSocket } from "ws";
 import { randomInt, createHmac, timingSafeEqual } from "node:crypto";
 import { createIssuer, issueIdentity, readIdentity } from "./identity.mjs";
 import QRCode from "qrcode";
+import { createLobbyApi, games, normalizeLobbyCode } from "./lobby.mjs";
+
+export function gamePackagePaths(...roots) {
+	return {
+		"against-the-stars": roots.map(root => resolve(root, "Phoenix")),
+		"flood-response": roots.map(root => resolve(root, "FloodResponse")),
+		"trench-escort": roots.map(root => resolve(root, "TrenchEscort")),
+	};
+}
 
 export function createService({
 	root = resolve("Artifacts/public"),
@@ -13,89 +23,122 @@ export function createService({
 	host = "127.0.0.1",
 	port = 9084,
 	basePath = "",
+	gamePackages = {},
+	modRoot,
+	stationCatalog = {},
+	tls,
 } = {}) {
 	const peers = new Map(),
 		sessions = new Map(),
 		addresses = new Map();
-	const fault = process.env.NODE_ENV === "test" ? JSON.parse(process.env.PHOENIX_TEST_FAULTS || "{}") : {};
-	const faultStarted = Date.now();
-	let faultSequence = 0,
-		pendingFaultPackets = 0;
-	const traffic = { receivedBytes: 0, sentBytes: 0, peakBufferedBytes: 0, httpBodyBytes: 0, httpRequests: 0 };
-	const serveFile = (file, options, response) => {
-		traffic.httpRequests++;
-		const stream = createReadStream(file, options);
-		stream.on("data", (chunk) => (traffic.httpBodyBytes += chunk.length));
-		stream.pipe(response);
+	const fault = process.env.NODE_ENV==='test' ? JSON.parse(process.env.PHOENIX_TEST_FAULTS||'{}') : {};
+	const faultStarted=Date.now();
+	let faultSequence=0,pendingFaultPackets=0;
+	const traffic={receivedBytes:0,sentBytes:0,peakBufferedBytes:0,httpBodyBytes:0,httpRequests:0};
+	const serveFile=(file,options,response)=>{traffic.httpRequests++;const stream=createReadStream(file,options);stream.on('data',chunk=>traffic.httpBodyBytes+=chunk.length);stream.pipe(response);};
+	const faultStats={delayed:0,dropped:0,snapshotInterrupted:0};
+	const sign = claims => {const identity=issueIdentity(sessions.get(claims.room), claims);return token?identity+'.'+createHmac('sha256',token).update(identity).digest('base64url'):identity;};
+	const createRoom = (expires, roster = [1], scenario = "base", fromLobby = false) => {
+		const issuer = createIssuer();
+		const { room } = issuer;
+		sessions.set(room, { expires, roster, scenario, fromLobby, ...issuer });
+		return {
+			room, expires,
+			hosts: roster.map(peer => ({ peer, token: sign({ room, peer, expires, role: "host", roster, scenario,
+				...(fromLobby ? { fromLobby } : {}) }) })),
+		};
 	};
-	const faultStats = { delayed: 0, dropped: 0, snapshotInterrupted: 0 };
-	const sign = (claims) => {
-		const identity = issueIdentity(sessions.get(claims.room), claims);
-		return token ? identity + "." + createHmac("sha256", token).update(identity).digest("base64url") : identity;
+	const issueStation = (room, station, rating, ship) => {
+		const { expires, scenario } = sessions.get(room);
+		const session = sessions.get(room);
+		session.issuedPeers ??= new Set();
+		let peer;
+		do { peer = randomInt(100, 0x7fffffff); } while (session.issuedPeers.has(peer));
+		if (station) session.issuedPeers.add(peer);
+		return { peer, token: sign({ room, peer, expires, role: "station", scenario, station, rating, ship }) };
 	};
+	const lobbyApi = createLobbyApi({
+		createRoom: (expires, roster) => {
+			for (const [id, session] of sessions) if (session.expires <= Date.now()) sessions.delete(id);
+			if (sessions.size >= 1000) throw new Error("Session service is full");
+			return createRoom(expires, roster, "base", true);
+		},
+		issueStation,
+		stationCatalog,
+		hostOnline: (room, host) => peers.has(`${room}/${host}/7777`),
+	});
 	const verify = (credential, room, peer, port) => {
 		try {
-			let identity = credential;
-			if (token) {
-				const parts = credential.split(".");
-				if (parts.length !== 3) return false;
-				identity = parts.slice(0, 2).join(".");
-				const expected = createHmac("sha256", token).update(identity).digest(),
-					actual = Buffer.from(parts[2], "base64url");
-				if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return false;
-			}
+			let identity=credential;
+			if(token){const parts=credential.split('.');if(parts.length!==3)return false;identity=parts.slice(0,2).join('.');const expected=createHmac('sha256',token).update(identity).digest(),actual=Buffer.from(parts[2],'base64url');if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return false;}
 			const c = readIdentity(identity);
-			const valid =
-				c.room === room &&
-				c.peer === peer &&
-				c.expires > Date.now() &&
+			const valid = c.room === room && c.peer === peer && c.expires > Date.now() &&
 				(c.role === "host" || (c.role === "station" && port !== 9001 && port !== 7777));
 			// The signed host credential carries enough metadata to restore discovery
 			// after a service restart. Gameplay and history remain entirely on hosts.
 			if (valid && c.role === "host" && Array.isArray(c.roster) && !sessions.has(room) && sessions.size < 1000)
-				sessions.set(room, {
-					expires: c.expires,
-					roster: c.roster,
-					scenario: c.scenario || "base",
-					publicKey: c.publicKey,
-					privateKey: c.issuer,
-				});
+			sessions.set(room, { expires: c.expires, roster: c.roster, scenario: c.scenario || "base",
+				fromLobby: c.fromLobby === true, publicKey: c.publicKey, privateKey: c.issuer });
 			return valid;
 		} catch {
 			return false;
 		}
 	};
-	const server = http.createServer((req, res) => {
+	const handleRequest = (req, res) => {
 		res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
 		res.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
 		res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+		if (req.url === "/api/lobby-games" && req.method === "GET") {
+			res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(games));
+			return;
+		}
+		if (req.url?.startsWith("/api/lobbies/")) {
+			void lobbyApi(req, res);
+			return;
+		}
+		if (req.method === "GET" && req.url?.startsWith("/play/")) {
+			const play = new URL(req.url, "http://localhost");
+			const menuGame = /^\/play\/([a-z-]+)\/?$/.exec(play.pathname)?.[1];
+			if (Object.hasOwn(games, menuGame)) {
+				const code = normalizeLobbyCode(play.searchParams.get("join"));
+				const path = `/game-builds/${menuGame}/index.html`;
+				const params = new URLSearchParams({ phoenixLobby: basePath || "/", orientation: "any" });
+				if (code) params.set("args", `-BridgeInvite=${code}`);
+				res.writeHead(302, { Location: `${basePath}${path}?${params}` }).end();
+				return;
+			}
+		}
 		if (req.url === "/health") {
 			res.writeHead(200, { "Content-Type": "application/json" });
-			res.end(
-				JSON.stringify({
-					ok: true,
-					version: 1,
-					peers: peers.size,
-					traffic,
-					...(process.env.NODE_ENV === "test" ? { faultStats } : {}),
-				}),
-			);
+			res.end(JSON.stringify({ ok: true, version: 1, peers: peers.size, traffic, ...(process.env.NODE_ENV==='test'?{faultStats}: {}) }));
 			return;
 		}
 		if (req.url?.startsWith("/qr?")) {
-			const code = new URL(req.url, "http://localhost").searchParams.get("code");
-			if (!/^[a-f0-9]{24}$/.test(code || "")) {
+			const params = new URL(req.url, "http://localhost").searchParams;
+			const game = params.get("game");
+			const code = game === null ? params.get("code") : normalizeLobbyCode(params.get("code"));
+			if (game === null ? !/^[a-f0-9]{24}$/.test(code || "") : !code || !Object.hasOwn(games, game)) {
 				res.writeHead(400).end();
 				return;
 			}
 			const origin =
 				process.env.PHOENIX_PUBLIC_URL ||
-				`${req.headers["x-forwarded-proto"] === "https" ? "https" : "http"}://${req.headers.host}${basePath}`;
-			const png = new URL(req.url, "http://localhost").searchParams.get("format") === "png";
-			const joinUrl = `${origin.replace(/\/$/, "")}/?room=${code}`;
+				`${req.socket.encrypted || req.headers["x-forwarded-proto"] === "https" ? "https" : "http"}://${req.headers.host}${basePath}`;
+			const route = game === null ? `?room=${code}` : `play/${game}?join=${code}`;
+			const joinUrl = `${origin.replace(/\/$/, "")}/${route}`;
+			if (game !== null && params.get("format") === "link") {
+				res.writeHead(302, { Location: joinUrl, "Cache-Control": "no-store" }).end();
+				return;
+			}
+			if (game !== null && params.get("format") === "matrix") {
+				const { data } = QRCode.create(joinUrl).modules;
+				res.writeHead(200, { "Content-Type": "text/plain", "Cache-Control": "no-store" }).end(data.join(""));
+				return;
+			}
+			const png = params.get("format") === "png";
 			const qr = png
 				? QRCode.toBuffer(joinUrl, { type: "png", width: 640, margin: 4 })
-				: QRCode.toString(joinUrl, { type: "svg", margin: 2 });
+				: QRCode.toString(joinUrl, { type: "svg", margin: game === null ? 2 : 4 });
 			qr.then((data) => {
 				res.setHeader("Content-Type", png ? "image/png" : "image/svg+xml");
 				res.setHeader("Cache-Control", "no-store");
@@ -115,31 +158,21 @@ export function createService({
 					const now = Date.now();
 					for (const [id, s] of sessions) if (s.expires < now) sessions.delete(id);
 					if (req.url === "/api/sessions" || req.url === "/api/sessions/recover") {
-						const recovery = req.url.endsWith("/recover");
+						const recovery = req.url.endsWith('/recover');
 						let previous;
 						if (recovery) {
-							try {
-								previous = JSON.parse(Buffer.from(data.credential.split(".")[0], "base64url"));
-							} catch {}
-							if (
-								!previous ||
-								previous.role !== "host" ||
-								!verify(data.credential, previous.room, previous.peer, 9001)
-							) {
-								res.writeHead(401).end();
-								return;
+							try { previous = JSON.parse(Buffer.from(data.credential.split('.')[0], 'base64url')); } catch {}
+							if (!previous || previous.role !== 'host' || !verify(data.credential, previous.room, previous.peer, 9001)) {
+								res.writeHead(401).end(); return;
 							}
 						}
 						if (!recovery && token && req.headers.authorization !== `Bearer ${token}`) {
 							res.writeHead(401).end();
 							return;
 						}
-						const roster = recovery ? [previous.peer] : data.hosts || [1];
-						const scenario = recovery ? previous.scenario || "base" : data.scenario || "base";
-						if (!["base", "example"].includes(scenario)) {
-							res.writeHead(400).end();
-							return;
-						}
+						const roster = recovery ? [previous.peer] : (data.hosts || [1]);
+						const scenario = recovery ? (previous.scenario || "base") : (data.scenario || "base");
+						if (!["base","example"].includes(scenario)) {res.writeHead(400).end();return;}
 						if (
 							!Array.isArray(roster) ||
 							roster.length < 1 ||
@@ -151,42 +184,22 @@ export function createService({
 							res.writeHead(400).end();
 							return;
 						}
-						const issuer = createIssuer(),
-							room = issuer.room,
-							expires = now + 86400000;
-						sessions.set(room, { expires, roster, scenario, ...issuer });
 						res.setHeader("Content-Type", "application/json");
-						res.end(
-							JSON.stringify({
-								room,
-								expires,
-								hosts: roster.map((peer) => ({
-									peer,
-									token: sign({ room, peer, expires, role: "host", roster, scenario }),
-								})),
-							}),
-						);
+						res.end(JSON.stringify(createRoom(now + 86400000, roster, scenario)));
 						return;
 					}
 					const match = /^\/api\/sessions\/([a-f0-9]{24})\/join$/.exec(req.url);
 					const s = match && sessions.get(match[1]);
-					if (!s) {
+					if (!s || s.fromLobby) {
 						res.writeHead(404).end();
 						return;
 					}
-					const peer = randomInt(100, 0x7fffffff);
 					res.setHeader("Content-Type", "application/json");
 					res.end(
 						JSON.stringify({
 							room: match[1],
 							scenario: s.scenario,
-							peer,
-							token: sign({
-								room: match[1],
-								peer,
-								expires: s.expires,
-								role: "station",
-							}),
+							...issueStation(match[1]),
 						}),
 					);
 				} catch {
@@ -202,7 +215,35 @@ export function createService({
 			res.writeHead(400).end();
 			return;
 		}
-		const base = resolve(root),
+		let staticRoot = root;
+		const gamePath = /^\/game-builds\/([a-z-]+)\/(.*)$/.exec(pathname);
+		if (modRoot && pathname.startsWith("/mods/")) {
+			staticRoot = modRoot;
+			pathname = pathname.slice("/mods".length);
+		} else if (gamePath && Object.hasOwn(gamePackages, gamePath[1])) {
+			const roots = [gamePackages[gamePath[1]]].flat();
+			staticRoot = roots.find(candidate => existsSync(resolve(candidate, "index.html"))) ?? roots[0];
+			pathname = "/" + gamePath[2];
+		} else if (gamePath) {
+			const role = { "against-the-stars": "full", "against-the-stars-station": "station",
+				"flood-response": "flood-response", "trench-escort": "trench-escort" }[gamePath[1]];
+			let build;
+			try {
+				build = JSON.parse(readFileSync(resolve(root, "current.json"), "utf8")).id;
+			} catch {}
+			if (typeof role !== "string" || !/^[a-f0-9]{16}$/.test(build ?? "")) {
+				res.writeHead(404).end();
+				return;
+			}
+			if (gamePath[2] !== "index.html") {
+				res.writeHead(404).end();
+				return;
+			}
+			res.writeHead(302, { Location: `${basePath}/versions/${build}/${role}/index.html${new URL(req.url, "http://localhost").search}`,
+				"Cache-Control": "no-store" }).end();
+			return;
+		}
+		const base = resolve(staticRoot),
 			file = resolve(base, "." + pathname + (pathname.endsWith("/") ? "index.html" : ""));
 		if (!file.startsWith(base + sep) || !existsSync(file)) {
 			res.writeHead(404).end();
@@ -233,14 +274,16 @@ export function createService({
 			"Cache-Control",
 			pathname.includes("/versions/") ? "public,max-age=31536000,immutable" : "no-cache",
 		);
-		if (!req.headers.range && /\bbr\b/.test(req.headers["accept-encoding"] || "") && existsSync(file + ".br")) {
-			const compressed = statSync(file + ".br");
+		const compressed = statSync(file + ".br", { throwIfNoEntry: false });
+		const currentBrotli = compressed?.isFile() && compressed.mtimeMs >= stat.mtimeMs;
+		if (currentBrotli)
 			res.setHeader("Vary", "Accept-Encoding");
+		if (currentBrotli && !req.headers.range && /\bbr\b/.test(req.headers["accept-encoding"] || "")) {
 			res.setHeader("Content-Encoding", "br");
 			res.setHeader("Content-Length", compressed.size);
 			res.writeHead(200);
 			if (req.method === "HEAD") res.end();
-			else serveFile(file + ".br", {}, res);
+			else serveFile(file + ".br",{},res);
 			return;
 		}
 		let start = 0,
@@ -267,8 +310,9 @@ export function createService({
 			res.end();
 			return;
 		}
-		serveFile(file, { start, end }, res);
-	});
+		serveFile(file, { start, end },res);
+	};
+	const server = tls ? https.createServer(tls, handleRequest) : http.createServer(handleRequest);
 	const ws = new WebSocketServer({
 		noServer: true,
 		maxPayload: 96 * 1024,
@@ -305,7 +349,7 @@ export function createService({
 		const deadline = setTimeout(() => socket.close(1008, "registration timeout"), 5000);
 		socket.on("error", () => {});
 		socket.on("message", (raw) => {
-			traffic.receivedBytes += raw.length;
+			traffic.receivedBytes+=raw.length;
 			if (Date.now() - window > 1000) {
 				window = Date.now();
 				count = 0;
@@ -322,7 +366,7 @@ export function createService({
 				return;
 			}
 			if (!identity) {
-				const localSecretAllowed = host === "127.0.0.1" && (!token || m.token === token);
+			const localSecretAllowed = host === "127.0.0.1" && !sessions.get(m.room)?.fromLobby && (!token || m.token === token);
 				if (
 					m.type !== "hello" ||
 					typeof m.room !== "string" ||
@@ -362,68 +406,23 @@ export function createService({
 				target.close(1013, "backpressure");
 				return;
 			}
-			traffic.peakBufferedBytes = Math.max(traffic.peakBufferedBytes, target.bufferedAmount);
+			traffic.peakBufferedBytes=Math.max(traffic.peakBufferedBytes,target.bufferedAmount);
 			const packet = JSON.stringify({
-				type: m.type,
-				from: identity.peer,
-				port: identity.port,
-				payload: m.payload,
-				mid: typeof m.mid === "string" ? m.mid : "",
-			});
-			traffic.sentBytes += Buffer.byteLength(packet);
-			if (m.type === "packet" && process.env.NODE_ENV === "test") {
-				const elapsed = Date.now() - faultStarted;
-				if (
-					fault.partitionPeer &&
-					elapsed >= Number(fault.partitionAfterMs) &&
-					elapsed < Number(fault.partitionAfterMs) + Number(fault.partitionDurationMs) &&
-					(identity.peer === fault.partitionPeer || m.to === fault.partitionPeer)
-				) {
-					faultStats.dropped++;
-					return;
-				}
-				if (fault.interruptSnapshotTo === m.to && !faultStats.snapshotInterrupted) {
-					try {
-						const content = JSON.parse(Buffer.from(m.payload, "base64"));
-						if (
-							content.type === "consensus" &&
-							content.body?.type === "snapshot" &&
-							content.body.size > 16000
-						) {
-							target.send(packet);
-							faultStats.snapshotInterrupted++;
-							target.close(1012, "test checkpoint interruption");
-							console.log(
-								"PHOENIX_TEST_SNAPSHOT_INTERRUPT",
-								m.to,
-								content.body.offset,
-								content.body.size,
-							);
-							return;
-						}
-					} catch {}
-				}
-				faultSequence = (Math.imul(faultSequence || 12345, 1664525) + 1013904223) >>> 0;
-				if (faultSequence % 100 < Math.min(25, Math.max(0, Number(fault.lossPercent) || 0))) {
-					faultStats.dropped++;
-					return;
-				}
-				const delay =
-					Math.min(1000, Math.max(0, Number(fault.latencyMs) || 0)) +
-					(faultSequence % (1 + Math.min(500, Math.max(0, Number(fault.jitterMs) || 0))));
-				if (delay) {
-					if (pendingFaultPackets >= 1024) {
-						faultStats.dropped++;
-						return;
-					}
-					pendingFaultPackets++;
-					faultStats.delayed++;
-					setTimeout(() => {
-						pendingFaultPackets--;
-						if (target.readyState === WebSocket.OPEN) target.send(packet);
-					}, delay);
-					return;
-				}
+					type: m.type,
+					from: identity.peer,
+					port: identity.port,
+					payload: m.payload,
+					mid: typeof m.mid === "string" ? m.mid : "",
+				});
+			traffic.sentBytes+=Buffer.byteLength(packet);
+			if(m.type==='packet'&&process.env.NODE_ENV==='test'){
+				const elapsed=Date.now()-faultStarted;
+				if(fault.partitionPeer && elapsed>=Number(fault.partitionAfterMs) && elapsed<Number(fault.partitionAfterMs)+Number(fault.partitionDurationMs) && (identity.peer===fault.partitionPeer||m.to===fault.partitionPeer)){faultStats.dropped++;return;}
+				if(fault.interruptSnapshotTo===m.to&&!faultStats.snapshotInterrupted){try{const content=JSON.parse(Buffer.from(m.payload,'base64'));if(content.type==='consensus'&&content.body?.type==='snapshot'&&content.body.size>16000){target.send(packet);faultStats.snapshotInterrupted++;target.close(1012,'test checkpoint interruption');console.log('PHOENIX_TEST_SNAPSHOT_INTERRUPT',m.to,content.body.offset,content.body.size);return;}}catch{}}
+				faultSequence=(Math.imul(faultSequence||12345,1664525)+1013904223)>>>0;
+				if(faultSequence%100<Math.min(25,Math.max(0,Number(fault.lossPercent)||0))){faultStats.dropped++;return;}
+				const delay=Math.min(1000,Math.max(0,Number(fault.latencyMs)||0))+faultSequence%(1+Math.min(500,Math.max(0,Number(fault.jitterMs)||0)));
+				if(delay){if(pendingFaultPackets>=1024){faultStats.dropped++;return;}pendingFaultPackets++;faultStats.delayed++;setTimeout(()=>{pendingFaultPackets--;if(target.readyState===WebSocket.OPEN)target.send(packet);},delay);return;}
 			}
 			target.send(packet);
 		});
@@ -451,10 +450,14 @@ if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
 	const host = process.env.PHOENIX_BIND || "127.0.0.1";
 	if (host !== "127.0.0.1" && !process.env.PHOENIX_ROOM_TOKEN)
 		throw Error("Public service requires PHOENIX_ROOM_TOKEN");
+	const localAssets = new URL("../../../AgainstTheStars/Artifacts/public/", import.meta.url);
+	const buildsRoot = process.env.PHOENIX_GAME_BUILDS_ROOT;
 	const app = createService({
 		host,
 		port: Number(process.env.PORT || 9084),
-		root: process.env.PHOENIX_STATIC_ROOT || resolve("Artifacts/public"),
+		root: process.env.PHOENIX_STATIC_ROOT || (existsSync(localAssets) ? fileURLToPath(localAssets) : resolve("Artifacts/public")),
+		gamePackages: buildsRoot ? gamePackagePaths(buildsRoot) : {},
+		modRoot: process.env.PHOENIX_MOD_ROOT,
 	});
 	await app.listen();
 	console.log("Phoenix service listening");

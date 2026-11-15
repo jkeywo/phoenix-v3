@@ -7,3 +7,5 @@ public/.verified-build
 public/.artifact-sha256
 download.pending
 download.tar.gz
+!public/game-builds/**/*.wasm.br
+!public/game-builds/**/*.pak.br

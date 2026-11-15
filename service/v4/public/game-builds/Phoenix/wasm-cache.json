@@ -1,0 +1,7 @@
+[
+  {"url": "Engine/Config/StagedBuild_Phoenix.ini", "size": 3, "sha1": "57218c316b6921e2cd61027a2387edc31a2d9471", "br": 0},
+  {"url": "Engine/Content/Renderer/TessellationTable.bin", "size": 259568, "sha1": "3a3402ca2d3531ab8352c818ea1181288bd78c72", "br": 118561},
+  {"url": "Phoenix/Binaries/Wasm/Phoenix.js", "size": 491525, "sha1": "dd7314f133100cbe802013fb6d222c84f65013ad", "br": 98476},
+  {"url": "Phoenix/Binaries/Wasm/Phoenix.wasm", "size": 207450796, "sha1": "d72fb47219ed1486423bcc9f266d18cc9643aeef", "br": 42325688, "code": "53ed81d3b811cebd68fa1a03ba88ff78aee35bca"},
+  {"url": "Phoenix/Content/Paks/Phoenix-Wasm.pak", "size": 29645830, "sha1": "46cd928bfb3fec1e2b11e6bff7eb633545184883", "br": 24747127}
+]

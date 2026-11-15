@@ -1,13 +1,14 @@
 // Mount Phoenix V4 on V3's HTTP server without opening another listening port.
-import { createService } from "./server.mjs";
+import { createService, gamePackagePaths } from "./server.mjs";
 import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 
 export function createV4Mount({
 	host,
 	root = fileURLToPath(new URL("./public", import.meta.url)),
 	token = process.env.PHOENIX_V4_HOST_KEY || "",
 } = {}) {
-	const app = createService({ host, root, token, basePath: "/v4" });
+	const app = createService({ host, root, token, basePath: "/v4", gamePackages: gamePackagePaths(resolve(root, "game-builds")) });
 	return {
 		request(req, res) {
 			if (req.url === "/v4") {

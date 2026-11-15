@@ -6,33 +6,33 @@
     "Win64": {
       "host": {
         "plugin": "PhoenixExampleMod",
-        "pakUrl": "0a1d5178e50c30cf1b209819bbefeb0fc601024c446e71ee96773ac67c05c82d.pak",
-        "pakSha256": "0a1d5178e50c30cf1b209819bbefeb0fc601024c446e71ee96773ac67c05c82d",
-        "manifestUrl": "331b680dacac47cbc993ca7b34750aff81fff0f66734ede086dfb78af4742853.json",
-        "manifestSha256": "331b680dacac47cbc993ca7b34750aff81fff0f66734ede086dfb78af4742853"
+        "pakUrl": "3c21615a9a2152de91e956ee724758050d287dab2d69d7a9a9c7b4e6c73da54d.pak",
+        "pakSha256": "3c21615a9a2152de91e956ee724758050d287dab2d69d7a9a9c7b4e6c73da54d",
+        "manifestUrl": "849d1e2f87c758a94268d51cf62d19e127bfef8b8e70cd8b707249bc4a61c8f1.json",
+        "manifestSha256": "849d1e2f87c758a94268d51cf62d19e127bfef8b8e70cd8b707249bc4a61c8f1"
       },
       "station": {
         "plugin": "PhoenixExampleStationMod",
-        "pakUrl": "093a42ce44bfbda44cb46312907cb129b4d7429bbabea54d587fc61836d6e0be.pak",
-        "pakSha256": "093a42ce44bfbda44cb46312907cb129b4d7429bbabea54d587fc61836d6e0be",
-        "manifestUrl": "5663fc0d55a6ec0645fbfedc8063a4c75355a4bcbfaca36d76c36a5448e90bdf.json",
-        "manifestSha256": "5663fc0d55a6ec0645fbfedc8063a4c75355a4bcbfaca36d76c36a5448e90bdf"
+        "pakUrl": "fc228e63bec792811736b3dd2395f9964681180290eaacf41dc35638119017d3.pak",
+        "pakSha256": "fc228e63bec792811736b3dd2395f9964681180290eaacf41dc35638119017d3",
+        "manifestUrl": "8055dfa7571283fab6428338652189caddc1b42944f8a6bcc646c5cc64ac32d6.json",
+        "manifestSha256": "8055dfa7571283fab6428338652189caddc1b42944f8a6bcc646c5cc64ac32d6"
       }
     },
     "Wasm": {
       "host": {
         "plugin": "PhoenixExampleMod",
-        "pakUrl": "098c6651e3f2693050345a74f2cc86e9dd4cf545f1cd1a41c7cc9d53804430b1.pak",
-        "pakSha256": "098c6651e3f2693050345a74f2cc86e9dd4cf545f1cd1a41c7cc9d53804430b1",
-        "manifestUrl": "331b680dacac47cbc993ca7b34750aff81fff0f66734ede086dfb78af4742853.json",
-        "manifestSha256": "331b680dacac47cbc993ca7b34750aff81fff0f66734ede086dfb78af4742853"
+        "pakUrl": "75fb408126d62821e32e4bf923529f45a17e0034bac69c39d23b849ece55793e.pak",
+        "pakSha256": "75fb408126d62821e32e4bf923529f45a17e0034bac69c39d23b849ece55793e",
+        "manifestUrl": "849d1e2f87c758a94268d51cf62d19e127bfef8b8e70cd8b707249bc4a61c8f1.json",
+        "manifestSha256": "849d1e2f87c758a94268d51cf62d19e127bfef8b8e70cd8b707249bc4a61c8f1"
       },
       "station": {
         "plugin": "PhoenixExampleStationMod",
-        "pakUrl": "ecfe768faf52a012784a6b0b0da43be9d5a03ceb226ee15b199945a7c2e105c8.pak",
-        "pakSha256": "ecfe768faf52a012784a6b0b0da43be9d5a03ceb226ee15b199945a7c2e105c8",
-        "manifestUrl": "5663fc0d55a6ec0645fbfedc8063a4c75355a4bcbfaca36d76c36a5448e90bdf.json",
-        "manifestSha256": "5663fc0d55a6ec0645fbfedc8063a4c75355a4bcbfaca36d76c36a5448e90bdf"
+        "pakUrl": "5a46798508a96cdcd94893ac26f61c3ff25e5a33a6c95032c3d05ad70708d481.pak",
+        "pakSha256": "5a46798508a96cdcd94893ac26f61c3ff25e5a33a6c95032c3d05ad70708d481",
+        "manifestUrl": "8055dfa7571283fab6428338652189caddc1b42944f8a6bcc646c5cc64ac32d6.json",
+        "manifestSha256": "8055dfa7571283fab6428338652189caddc1b42944f8a6bcc646c5cc64ac32d6"
       }
     }
   }
