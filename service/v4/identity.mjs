@@ -27,6 +27,8 @@ export function readIdentity(credential) {
     const issuer=createPrivateKey({key:Buffer.from(claims.issuer,'base64url'),format:'der',type:'pkcs8'});
     if(createPublicKey(issuer).export({type:'spki',format:'der'}).toString('base64url')!==claims.publicKey)throw Error('Invalid issuer capability');
     if(!Array.isArray(claims.roster)||claims.roster.length<1||claims.roster.length>3||new Set(claims.roster).size!==claims.roster.length||claims.roster.some(p=>!Number.isInteger(p)||p<1||p>99)||!claims.roster.includes(claims.peer))throw Error('Invalid host roster');
+  }else if(claims.role==='gm'){
+    if(claims.issuer || claims.peer!==99)throw Error('Invalid GM identity');
   }else if(claims.role!=='station'||claims.issuer||!Number.isInteger(claims.peer)||claims.peer<100||claims.peer>0x7fffffff)throw Error('Invalid station');
   if(!Number.isSafeInteger(claims.expires)||claims.expires<=Date.now()||claims.expires>Date.now()+86400000)throw Error('Expired identity');
   return claims;

@@ -112,3 +112,44 @@ test("cold delta install resolves later-sorting bases and rejects dependency cyc
   await assert.rejects(reconstructWasm(cycle,root),/Cyclic/);
  } finally { await rm(root,{recursive:true,force:true}); }
 });
+test("All Stations Engage Pages clients can host, join and share an invite", async () => {
+    const app = createSignallingServer({ host: "127.0.0.1", tlsProxy: true, port: 0 });
+    const { port } = await app.listen();
+    const base = `http://127.0.0.1:${port}/v4`;
+    const origin = "https://jkeywo.github.io";
+    const game = "all-stations-engage";
+    const api = base + "/ase/api/lobbies/";
+    const headers = { Origin: origin, "Content-Type": "application/json" };
+    const post = async (action, payload) => {
+        const r = await fetch(api + action, { method: "POST", headers, body: JSON.stringify(payload) });
+        assert.equal(r.headers.get("access-control-allow-origin"), origin);
+        assert.equal(r.status, 200);
+        return r.json();
+    };
+    try {
+        const catalog = await (await fetch(base + "/api/lobby-games")).json();
+        assert.equal(catalog[game].title, "All Stations Engage");
+        const preflight = await fetch(api + "create", { method: "OPTIONS", headers });
+        assert.equal(preflight.status, 204);
+        assert.equal(preflight.headers.get("access-control-allow-methods"), "POST");
+        const other = await fetch(api + "create", { method: "OPTIONS", headers: { Origin: "https://other.example" } });
+        assert.equal(other.headers.get("access-control-allow-origin"), null);
+        assert.equal((await fetch(base + "/ase/api/sessions", { headers })).status, 404);
+        const host = await post("create", { game });
+        const { code } = host.state;
+        const guest = await post("join", { game, code });
+        assert.equal(guest.state.connectedPlayers, 2);
+        assert.equal(guest.state.host, false);
+        const status = await post("status", { code, participant: host.participant });
+        assert.equal(status.state.connectedPlayers, 2);
+        const matrix = await fetch(base + `/ase/qr?game=${game}&format=matrix&code=${code}`, { headers });
+        assert.equal(matrix.headers.get("access-control-allow-origin"), origin);
+        assert.match(await matrix.text(), /^[01]+$/);
+        const play = await fetch(base + `/play/${game}?join=${code}`, { redirect: "manual" });
+        const target = new URL(play.headers.get("location"));
+        assert.equal(target.origin + target.pathname, origin + "/project-phoenix-v4/");
+        assert.equal(target.searchParams.get("args"), "-BridgeInvite=" + code);
+    } finally {
+        await app.close();
+    }
+});

@@ -7,7 +7,11 @@ import { WebSocketServer, WebSocket } from "ws";
 import { randomInt, createHmac, timingSafeEqual } from "node:crypto";
 import { createIssuer, issueIdentity, readIdentity } from "./identity.mjs";
 import QRCode from "qrcode";
-import { createLobbyApi, games, normalizeLobbyCode } from "./lobby.mjs";
+import { createLobbyApi, games as legacyGames, normalizeLobbyCode } from "./lobby.mjs";
+
+import { createLobbyApi as createEngageLobby, games as engageGames } from "./ase/lobby.mjs";
+
+const games = { ...legacyGames, ...engageGames };
 
 export function gamePackagePaths(...roots) {
 	return {
@@ -57,7 +61,7 @@ export function createService({
 		if (station) session.issuedPeers.add(peer);
 		return { peer, token: sign({ room, peer, expires, role: "station", scenario, station, rating, ship }) };
 	};
-	const lobbyApi = createLobbyApi({
+	const lobbyOptions = {
 		createRoom: (expires, roster) => {
 			for (const [id, session] of sessions) if (session.expires <= Date.now()) sessions.delete(id);
 			if (sessions.size >= 1000) throw new Error("Session service is full");
@@ -66,6 +70,14 @@ export function createService({
 		issueStation,
 		stationCatalog,
 		hostOnline: (room, host) => peers.has(`${room}/${host}/7777`),
+	};
+	const lobbyApi = createLobbyApi(lobbyOptions);
+	const engageLobby = createEngageLobby({
+		...lobbyOptions,
+		issueGm: room => {
+			const { expires } = sessions.get(room);
+			return { peer: 99, token: sign({ room, peer: 99, role: "gm", expires }) };
+		},
 	});
 	const verify = (credential, room, peer, port) => {
 		try {
@@ -73,7 +85,7 @@ export function createService({
 			if(token){const parts=credential.split('.');if(parts.length!==3)return false;identity=parts.slice(0,2).join('.');const expected=createHmac('sha256',token).update(identity).digest(),actual=Buffer.from(parts[2],'base64url');if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return false;}
 			const c = readIdentity(identity);
 			const valid = c.room === room && c.peer === peer && c.expires > Date.now() &&
-				(c.role === "host" || (c.role === "station" && port !== 9001 && port !== 7777));
+				(c.role === "host" || (c.role === "gm" && port === 9001) || (c.role === "station" && port !== 9001 && port !== 7777));
 			// The signed host credential carries enough metadata to restore discovery
 			// after a service restart. Gameplay and history remain entirely on hosts.
 			if (valid && c.role === "host" && Array.isArray(c.roster) && !sessions.has(room) && sessions.size < 1000)
@@ -93,7 +105,7 @@ export function createService({
 			return;
 		}
 		if (req.url?.startsWith("/api/lobbies/")) {
-			void lobbyApi(req, res);
+			void (req.engage ? engageLobby : lobbyApi)(req, res);
 			return;
 		}
 		if (req.method === "GET" && req.url?.startsWith("/play/")) {
