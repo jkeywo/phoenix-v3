@@ -74,6 +74,13 @@ export function createService({
 	const lobbyApi = createLobbyApi(lobbyOptions);
 	const engageLobby = createEngageLobby({
 		...lobbyOptions,
+		closeRoom: room => {
+			const session = sessions.get(room);
+			if (session) session.ended = true;
+			for (const [key, socket] of peers) {
+				if (key.startsWith(room + "/")) socket.close(1000, "Mission ended");
+			}
+		},
 		issueGm: room => {
 			const { expires } = sessions.get(room);
 			return { peer: 99, token: sign({ room, peer: 99, role: "gm", expires }) };
@@ -84,7 +91,7 @@ export function createService({
 			let identity=credential;
 			if(token){const parts=credential.split('.');if(parts.length!==3)return false;identity=parts.slice(0,2).join('.');const expected=createHmac('sha256',token).update(identity).digest(),actual=Buffer.from(parts[2],'base64url');if(actual.length!==expected.length||!timingSafeEqual(actual,expected))return false;}
 			const c = readIdentity(identity);
-			const valid = c.room === room && c.peer === peer && c.expires > Date.now() &&
+			const valid = !sessions.get(room)?.ended && c.room === room && c.peer === peer && c.expires > Date.now() &&
 				(c.role === "host" || (c.role === "gm" && port === 9001) || (c.role === "station" && port !== 9001 && port !== 7777));
 			// The signed host credential carries enough metadata to restore discovery
 			// after a service restart. Gameplay and history remain entirely on hosts.

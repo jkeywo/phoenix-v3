@@ -29,7 +29,7 @@ class LobbyError extends Error {
     }
 }
 
-export function createLobbyApi({ createRoom, issueStation, issueGm, hostOnline = () => true, now = Date.now, stationCatalog = {} }) {
+export function createLobbyApi({ createRoom, issueStation, issueGm, closeRoom = () => {}, hostOnline = () => true, now = Date.now, stationCatalog = {} }) {
     const lobbies = new Map();
     const crewFor = (players, ship) => players.flatMap(player =>
         [...player.seats.values()].filter(seat => seat.ship === ship));
@@ -100,6 +100,9 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, hostOnline =
                 }
             }
             lobby.started = true;
+            lobby.joinOpen = true;
+            lobby.revision = 1;
+            lobby.applied = new Map();
             lobby.startsAt = undefined;
         }
     }
@@ -118,8 +121,9 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, hostOnline =
         if (canStaffScenario(lobby, player)) slots.unshift(0);
         const seatsReady = entry => entry.seats.size > 0 && [...entry.seats.values()].every(row => row.ready);
         const seat = [...player.seats.values()].find(row => row.ship);
-        const waitingForHost = lobby.started && !player.host && !player.gm && Boolean(player.connection) &&
-            !hostOnline(lobby.session.room, seat.ship);
+        const waitingForHost = lobby.started && !player.host && !player.gm && Boolean(player.connection && seat) &&
+            (!hostOnline(lobby.session.room, seat.ship) || (player.pendingRevision &&
+                lobby.roster.some(slot => (lobby.applied.get(slot) ?? 0) < player.pendingRevision)));
         const designLabel = id => games[lobby.game].designLabels?.[id] ?? id;
         return {
             code: lobby.code, game: lobby.game, fit: lobby.fit,
@@ -131,9 +135,9 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, hostOnline =
             } : {}),
             host: Boolean(player.host), hostShip: player.host || null, station: seat?.station ?? null,
             ship: seat?.ship ?? null, rating: seat?.rating ?? 3, monitors: player.monitors,
-            canFollow: Boolean(issueGm && !player.seats.size && !player.host && !players.some(other => other.gm)),
+            late: Boolean(player.late), canFollow: Boolean(!lobby.started && issueGm && !player.seats.size && !player.host && !players.some(other => other.gm)),
             following: Boolean(player.gm), gmStation: Boolean(games[lobby.game].gmStation),
-            canHostShip: Boolean(!player.gm && lobby.secondShip && (!lobby.saved || lobby.requiresSecond) &&
+            canHostShip: Boolean(!lobby.started && !player.gm && lobby.secondShip && (!lobby.saved || lobby.requiresSecond) &&
                 !player.host && !players.some(entry => entry.host === 2)),
             missingHost: lobby.requiresSecond && !players.some(entry => entry.host === 2),
             ready: seatsReady(player), observing: player.observing, started: lobby.started,
@@ -146,12 +150,12 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, hostOnline =
                 const key = `${ship}:${id}`;
                 const owner = players.find(entry => entry.seats.has(key));
                 const assignment = owner?.seats.get(key);
-                return { id, name, ship, maximumStars, mine: owner === player, occupant: owner?.name ?? null, rating: assignment?.rating ?? null,
+                return { id, name, ship, maximumStars, mine: owner === player, occupant: player.late && assignment?.away ? null : owner?.name ?? null, rating: assignment?.rating ?? null,
                     ready: assignment?.ready ?? false,
                     ...(owner === player ? { order: [...player.seats.keys()].indexOf(key),
                         roster: lobby.designs?.[ship - 1] ?? lobby.fit } : {}), monitor: owner === player ? assignment?.monitor ?? null : undefined };
             })),
-            launch: waitingForHost ? undefined : player.connection && {
+            launch: waitingForHost || (!player.host && !player.gm && !seat) ? undefined : player.connection && {
                 room: lobby.session.room, ...player.connection, host: Boolean(player.host || player.gm), roster: lobby.roster,
                 ...(lobby.designs ? { designs: lobby.roster.map(slot => lobby.designs[slot - 1]) } : {}),
                 ...(players.some(other => other.gm) && (player.host || player.gm) ? { gmPeer: 99 } : {}),
@@ -242,10 +246,16 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, hostOnline =
         if (action === "join") maintain(lobby, time);
         if (action === "join") {
             if (lobby.game !== body.game) throw new LobbyError(409, `This code is for ${games[lobby.game].title}.`);
-            if (lobby.started) throw new LobbyError(409, "This mission has already started.");
+            if (lobby.started && !lobby.joinOpen) throw new LobbyError(409, "Joining is closed.");
+            if (lobby.started) {
+                for (const [id, member] of lobby.players) {
+                    if (!member.host && !member.gm && !member.seats.size && time - member.lastSeen > 30000) lobby.players.delete(id);
+                }
+            }
             if (![...lobby.players.values()].some(player => player.host === 1)) throw new LobbyError(410, "The host left the lobby.");
             if (lobby.players.size >= maxPlayers) throw new LobbyError(409, "This lobby is full.");
             const [participant, player] = addPlayer(lobby, 0, `Player ${lobby.nextPlayer++}`, time, body.monitors === true ? [] : undefined);
+            player.late = lobby.started;
             return { participant, state: view(lobby, player, time) };
         }
 
@@ -254,11 +264,49 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, hostOnline =
             throw new LobbyError(410, "Your lobby connection expired. Return to the main menu to rejoin.");
         }
         player.lastSeen = time;
+        if (lobby.started && action === "live" && player.connection) {
+            if (lobby.ended) return { ended: true };
+            if (!player.host && !player.gm && !player.seats.size) {
+                player.late = true;
+                return { displaced: true, joinOpen: lobby.joinOpen, state: view(lobby, player, time) };
+            }
+            if (body.end === true || body.joinOpen !== undefined) {
+                if (!player.host) throw new LobbyError(403, "Only a host can manage the mission.");
+                if (body.end === true) {
+                    lobby.ended = true;
+                    lobby.joinOpen = false;
+                    closeRoom(lobby.session.room);
+                    return { ended: true };
+                }
+                if (typeof body.joinOpen !== "boolean") throw new LobbyError(400, "Expected a joining choice.");
+                lobby.joinOpen = body.joinOpen;
+            }
+            if (body.away !== undefined) {
+                const seat = player.seats.get(ownedKey(body, player));
+                if (!seat || !seat.ship || typeof body.away !== "boolean")
+                    throw new LobbyError(409, "You no longer hold that station.");
+                seat.away = body.away;
+            }
+            if (player.host && body.applied === lobby.revision) lobby.applied.set(player.host, lobby.revision);
+            return {
+                joinOpen: lobby.joinOpen, revision: lobby.revision,
+                crew: (player.host || player.gm) && body.applied !== lobby.revision ? [...lobby.players.values()].flatMap(entry =>
+                    [...entry.seats.values()].filter(row => row.ship).map(({ ship, station, rating }) =>
+                        ({ ship, station, rating, peer: entry.connection.peer }))) : undefined,
+            };
+        }
+        if (lobby.ended) throw new LobbyError(410, "The mission has ended.");
+        if (lobby.started && !player.host && !player.gm && !player.connection && !player.seats.size) {
+            player.late = true;
+        }
         if (action === "status") {
             maintain(lobby, time);
             return { state: view(lobby, player, time) };
         }
-        if (lobby.started) throw new LobbyError(409, "This mission has already started.");
+        if (lobby.started && !(player.late && !player.seats.size &&
+            (action === "leave" || (action === "select" && lobby.joinOpen)))) {
+            throw new LobbyError(409, "Joining is closed or you already have a station.");
+        }
 
         switch (action) {
             case "follow":
@@ -334,7 +382,8 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, hostOnline =
                 }
                 if (!scenario && (![1, 2].includes(ship) || ![...lobby.players.values()].some(entry => entry.host === ship) ||
                     (player.host && player.host !== ship))) throw new LobbyError(409, "That ship is unavailable.");
-                if ([...lobby.players.values()].some(entry => entry !== player && entry.seats.has(key))) {
+                const owner = [...lobby.players.values()].find(entry => entry !== player && entry.seats.has(key));
+                if (owner && !(lobby.started && owner.seats.get(key).away)) {
                     throw new LobbyError(409, "That station is occupied.");
                 }
                 const localDisplay = player.monitors;
@@ -349,6 +398,14 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, hostOnline =
                 if (localDisplay && [...player.seats.entries()].some(([other, seat]) =>
                     other !== key && seat.monitor === monitor && (!ship || !seat.ship))) {
                     throw new LobbyError(409, "Choose a dedicated display for Game Master.");
+                }
+                if (lobby.started) {
+                    const connection = issueStation(lobby.session.room, station, rating, ship);
+                    owner?.seats.delete(key);
+                    player.connection = connection;
+                    player.pendingRevision = ++lobby.revision;
+                    player.seats.set(key, { ship, station, rating, ready: true, monitor: null });
+                    break;
                 }
                 const previous = player.seats.get(key);
                 if (!previous || rating !== previous.rating || (localDisplay && monitor !== previous.monitor)) {

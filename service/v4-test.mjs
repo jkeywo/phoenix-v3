@@ -157,6 +157,17 @@ test("All Stations Engage Pages clients can host, join and share an invite", asy
         const target = new URL(play.headers.get("location"));
         assert.equal(target.origin + target.pathname, origin + "/project-phoenix-v4/");
         assert.equal(target.searchParams.get("args"), "-BridgeInvite=" + code);
+        const pilot = { code: broadside.state.code, participant: broadside.participant };
+        await post("select", { ...pilot, station: "helm", rating: 2 });
+        let started = await post("ready", { ...pilot, ready: true });
+        for (let poll = 0; !started.state.launch && poll < 7; ++poll) {
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            started = await post("status", pilot);
+        }
+        assert.deepEqual(started.state.launch.designs, ["waves-broadside-v2-gunship"]);
+        const live = await post("live", pilot);
+        assert.equal(live.crew[0].station, "helm");
+        assert.equal((await post("live", { ...pilot, end: true })).ended, true);
     } finally {
         await app.close();
     }
