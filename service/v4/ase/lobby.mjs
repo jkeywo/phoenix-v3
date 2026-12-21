@@ -120,12 +120,14 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, hostOnline =
         const seat = [...player.seats.values()].find(row => row.ship);
         const waitingForHost = lobby.started && !player.host && !player.gm && Boolean(player.connection) &&
             !hostOnline(lobby.session.room, seat.ship);
+        const designLabel = id => games[lobby.game].designLabels?.[id] ?? id;
         return {
             code: lobby.code, game: lobby.game, fit: lobby.fit,
             fleet: ships.length > 1, connectedPlayers: players.length,
             readyPlayers: players.filter(entry => entry.seats.size ? seatsReady(entry) : entry.observing).length,
             ...(lobby.designs && player.host && !lobby.saved ? {
-                designChoices: lobby.designChoices[player.host - 1], selectedDesign: lobby.designs[player.host - 1],
+                designChoices: lobby.designChoices[player.host - 1].map(designLabel),
+                selectedDesign: designLabel(lobby.designs[player.host - 1]),
             } : {}),
             host: Boolean(player.host), hostShip: player.host || null, station: seat?.station ?? null,
             ship: seat?.ship ?? null, rating: seat?.rating ?? 3, monitors: player.monitors,
@@ -208,15 +210,19 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, hostOnline =
                 designStations: stationCatalog[body.game]?.[fit] ? undefined : game.designStations,
                 designs: game.hostDesigns?.[fit]?.map(choices => choices[0]),
             };
-            if (lobby.designs && body.snapshot) {
-                let saved;
-                try { saved = JSON.parse(body.snapshot); } catch { throw new LobbyError(400, "Invalid shared save."); }
-                if (saved.hostDesigns) {
-                    if (!Array.isArray(saved.hostDesigns) || saved.hostDesigns.length !== (lobby.requiresSecond ? 2 : 1) ||
-                        !saved.hostDesigns.every((design, index) => lobby.designChoices[index].includes(design))) {
+            if (lobby.designs && lobby.saved) {
+                // Single-host saves stay on the host. Only the validated design list travels to the lobby.
+                let designs = body.hostDesigns;
+                if (body.snapshot) {
+                    try { designs = JSON.parse(body.snapshot).hostDesigns ?? designs; }
+                    catch { throw new LobbyError(400, "Invalid shared save."); }
+                }
+                if (designs !== undefined) {
+                    if (!Array.isArray(designs) || designs.length !== (lobby.requiresSecond ? 2 : 1) ||
+                        !designs.every((design, index) => lobby.designChoices[index].includes(design))) {
                         throw new LobbyError(400, "Saved ship selection is unavailable.");
                     }
-                    saved.hostDesigns.forEach((design, index) => { lobby.designs[index] = design; });
+                    designs.forEach((design, index) => { lobby.designs[index] = design; });
                 }
             }
             const [participant, host] = addPlayer(lobby, 1, "Host", time, body.monitors === true ? [] : undefined);
@@ -262,9 +268,11 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, hostOnline =
                 break;
             case "design": {
                 const choices = lobby.designChoices?.[player.host - 1];
-                if (lobby.saved || !choices?.includes(body.design)) throw new LobbyError(409, "Choose a ship available at this start.");
-                if (lobby.designs[player.host - 1] !== body.design) {
-                    lobby.designs[player.host - 1] = body.design;
+                const design = choices?.find(id => id === body.design ||
+                    (typeof body.design === "string" && games[lobby.game].designLabels?.[id] === body.design));
+                if (lobby.saved || !design) throw new LobbyError(409, "Choose a ship available at this start.");
+                if (lobby.designs[player.host - 1] !== design) {
+                    lobby.designs[player.host - 1] = design;
                     lobby.startsAt = undefined;
                     for (const member of lobby.players.values()) {
                         if (member.host === player.host || [...member.seats.values()].some(seat => seat.ship === player.host)) {

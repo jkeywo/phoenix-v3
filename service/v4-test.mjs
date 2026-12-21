@@ -129,6 +129,14 @@ test("All Stations Engage Pages clients can host, join and share an invite", asy
     try {
         const catalog = await (await fetch(base + "/api/lobby-games")).json();
         assert.equal(catalog[game].title, "All Stations Engage");
+        const broadside = await post("create", { game, fit: "combat-waves-broadside-v2" });
+        assert.deepEqual(broadside.state.designChoices, ["Cruiser", "Gunship"]);
+        const gunship = await post("design", {
+            code: broadside.state.code, participant: broadside.participant, design: "Gunship",
+        });
+        assert.equal(gunship.state.selectedDesign, "Gunship");
+        assert.deepEqual(gunship.state.stations.filter(s => s.ship === 1).map(s => s.id),
+            ["helm", "support", "navigation"]);
         const preflight = await fetch(api + "create", { method: "OPTIONS", headers });
         assert.equal(preflight.status, 204);
         assert.equal(preflight.headers.get("access-control-allow-methods"), "POST");

@@ -3,10 +3,39 @@
         "title": "All Stations Engage",
         "gmStation": true,
         "secondShip": true,
+        "designLabels": {
+            "waves-broadside-defender": "Cruiser",
+            "waves-broadside-gunship": "Gunship",
+            "waves-broadside-v2-defender": "Cruiser",
+            "waves-broadside-v2-gunship": "Gunship"
+        },
+        "hostDesigns": {
+            "combat-waves-broadside-v2": [
+                [
+                    "waves-broadside-v2-defender",
+                    "waves-broadside-v2-gunship"
+                ],
+                [
+                    "waves-broadside-v2-defender",
+                    "waves-broadside-v2-gunship"
+                ]
+            ],
+            "combat-waves-broadside": [
+                [
+                    "waves-broadside-defender",
+                    "waves-broadside-gunship"
+                ],
+                [
+                    "waves-broadside-defender",
+                    "waves-broadside-gunship"
+                ]
+            ]
+        },
         "scenario": "Combat Waves",
         "fits": {
             "": "Combat Waves",
             "combat-waves-broadside": "Combat Waves - Broadside",
+            "combat-waves-broadside-v2": "Combat Waves - Broadside V2",
             "test-duel": "Test Duel",
             "test-duel-broadside": "Test Duel - Broadside"
         },
@@ -34,6 +63,28 @@
             }
         },
         "designStations": {
+            "waves-broadside-gunship": {
+                "helm": {
+                    "name": "Helm/Weapons",
+                    "maximumStars": 2
+                },
+                "support": "Support",
+                "navigation": {
+                    "name": "Comms/Nav",
+                    "maximumStars": 1
+                }
+            },
+            "waves-broadside-v2-gunship": {
+                "helm": {
+                    "name": "Helm/Weapons",
+                    "maximumStars": 2
+                },
+                "support": "Support",
+                "navigation": {
+                    "name": "Comms/Nav",
+                    "maximumStars": 1
+                }
+            },
             "survey-cruiser": {
                 "helm": {
                     "name": "Navigation",
@@ -54,6 +105,7 @@
             "secondShipFits": [
                 "",
                 "combat-waves-broadside",
+                "combat-waves-broadside-v2",
                 "test-duel"
             ]
         }
