@@ -10,24 +10,12 @@
 		},
 		"hostDesigns": {
 			"": [
-				[
-					"cruiser",
-					"gunship"
-				],
-				[
-					"cruiser",
-					"gunship"
-				]
+				["cruiser", "gunship"],
+				["cruiser", "gunship"]
 			],
 			"test-duel": [
-				[
-					"cruiser",
-					"gunship"
-				],
-				[
-					"cruiser",
-					"gunship"
-				]
+				["cruiser", "gunship"],
+				["cruiser", "gunship"]
 			]
 		},
 		"scenario": "Combat Waves",
@@ -72,10 +60,7 @@
 			}
 		},
 		"launch": {
-			"secondShipFits": [
-				"",
-				"test-duel"
-			]
+			"secondShipFits": ["", "test-duel"]
 		}
 	}
 }

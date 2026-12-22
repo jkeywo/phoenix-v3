@@ -12,7 +12,12 @@ async function verifyAssets(files) {
 	for (const asset of files) {
 		const path = resolve(root, asset.path);
 		if (!path.startsWith(root + sep)) throw Error("Asset path outside public root");
-		if (!existsSync(path) && (path.endsWith('.wasm')||path.endsWith('.pak')) && existsSync(path+'.recipe.json.br')) await reconstructWasm(path,root);
+		if (
+			!existsSync(path) &&
+			(path.endsWith(".wasm") || path.endsWith(".pak")) &&
+			existsSync(path + ".recipe.json.br")
+		)
+			await reconstructWasm(path, root);
 		const compressed = path + ".br";
 		if (!existsSync(path) && existsSync(compressed)) {
 			await pipeline(createReadStream(compressed), createBrotliDecompress(), createWriteStream(path));
@@ -46,14 +51,16 @@ if (process.env.PHOENIX_SKIP_ARTIFACTS !== "1") {
 	const catalogPath = resolve(root, "mods/example/catalog.json");
 	if (existsSync(catalogPath)) {
 		const catalog = JSON.parse(await readFile(catalogPath, "utf8"));
-		for (const roles of Object.values(catalog.platforms)) for (const artifact of Object.values(roles)) {
-			for (const kind of ["pak", "manifest"]) {
-				const filename = artifact[kind + "Url"];
-				if (!/^[a-f0-9]{64}\.(pak|json)$/.test(filename)) throw Error("Invalid mod artifact path");
-				const data = await readFile(resolve(root, "mods/example", filename));
-				if (createHash("sha256").update(data).digest("hex") !== artifact[kind + "Sha256"]) throw Error("Mod artifact hash mismatch");
+		for (const roles of Object.values(catalog.platforms))
+			for (const artifact of Object.values(roles)) {
+				for (const kind of ["pak", "manifest"]) {
+					const filename = artifact[kind + "Url"];
+					if (!/^[a-f0-9]{64}\.(pak|json)$/.test(filename)) throw Error("Invalid mod artifact path");
+					const data = await readFile(resolve(root, "mods/example", filename));
+					if (createHash("sha256").update(data).digest("hex") !== artifact[kind + "Sha256"])
+						throw Error("Mod artifact hash mismatch");
+				}
 			}
-		}
 	}
 	await writeFile(resolve(root, ".verified-build"), current.id + "\n");
 	console.log("Verified Phoenix V4 browser build " + current.id);

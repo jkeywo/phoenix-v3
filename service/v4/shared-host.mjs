@@ -11,7 +11,13 @@ export function createV4Mount({
 	root = fileURLToPath(new URL("./public", import.meta.url)),
 	token = process.env.PHOENIX_V4_HOST_KEY || "",
 } = {}) {
-	const app = createService({ host, root, token, basePath: "/v4", gamePackages: gamePackagePaths(resolve(root, "game-builds")) });
+	const app = createService({
+		host,
+		root,
+		token,
+		basePath: "/v4",
+		gamePackages: gamePackagePaths(resolve(root, "game-builds")),
+	});
 	return {
 		request(req, res) {
 			if (req.url === "/v4") {
@@ -33,7 +39,8 @@ export function createV4Mount({
 			if (req.url.startsWith("/ase/")) {
 				req.url = req.url.slice(4);
 				const lobby = req.url.startsWith("/api/lobbies/");
-				const qr = req.url.startsWith("/qr?") &&
+				const qr =
+					req.url.startsWith("/qr?") &&
 					new URLSearchParams(req.url.slice(4)).get("game") === "all-stations-engage";
 				if (!lobby && !qr) {
 					res.writeHead(404).end();

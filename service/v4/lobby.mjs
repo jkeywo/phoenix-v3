@@ -6,8 +6,8 @@ export { games };
 const alphabet = "ABCDEFGHKLMNPQRSTUVWXYZ123456789";
 const joinCodePattern = new RegExp(`^[${alphabet}]{6}$`);
 export function normalizeLobbyCode(value) {
-    const code = typeof value === "string" ? value.trim().toUpperCase() : "";
-    return joinCodePattern.test(code) ? code : null;
+	const code = typeof value === "string" ? value.trim().toUpperCase() : "";
+	return joinCodePattern.test(code) ? code : null;
 }
 
 const sessionLifetime = 24 * 60 * 60 * 1000;
@@ -16,285 +16,382 @@ const maxLobbies = 1000;
 const maxPlayers = 24;
 
 class LobbyError extends Error {
-    constructor(status, message) {
-        super(message);
-        this.status = status;
-    }
+	constructor(status, message) {
+		super(message);
+		this.status = status;
+	}
 }
 
-export function createLobbyApi({ createRoom, issueStation, hostOnline = () => true, now = Date.now, stationCatalog = {} }) {
-    const lobbies = new Map();
-    const crewFor = (players, ship) => players.flatMap(player =>
-        [...player.seats.values()].filter(seat => seat.ship === ship));
+export function createLobbyApi({
+	createRoom,
+	issueStation,
+	hostOnline = () => true,
+	now = Date.now,
+	stationCatalog = {},
+}) {
+	const lobbies = new Map();
+	const crewFor = (players, ship) =>
+		players.flatMap((player) => [...player.seats.values()].filter((seat) => seat.ship === ship));
 
-    function removePlayer(lobby, id, player) {
-        lobby.players.delete(id);
-        if (player.host || player.seats.size) lobby.startsAt = undefined;
-        if (player.host === 2) {
-            for (const remaining of lobby.players.values()) {
-                for (const [key, seat] of remaining.seats) {
-                    if (seat.ship === 2) remaining.seats.delete(key);
-                }
-                remaining.ready = false;
-            }
-        }
-    }
+	function removePlayer(lobby, id, player) {
+		lobby.players.delete(id);
+		if (player.host || player.seats.size) lobby.startsAt = undefined;
+		if (player.host === 2) {
+			for (const remaining of lobby.players.values()) {
+				for (const [key, seat] of remaining.seats) {
+					if (seat.ship === 2) remaining.seats.delete(key);
+				}
+				remaining.ready = false;
+			}
+		}
+	}
 
-    function expirePlayers(lobby, time) {
-        if (lobby.started) return;
-        for (const [id, player] of lobby.players) {
-            if (time - player.lastSeen >= presenceTimeout) {
-                removePlayer(lobby, id, player);
-            }
-        }
-    }
+	function expirePlayers(lobby, time) {
+		if (lobby.started) return;
+		for (const [id, player] of lobby.players) {
+			if (time - player.lastSeen >= presenceTimeout) {
+				removePlayer(lobby, id, player);
+			}
+		}
+	}
 
-    function maintain(lobby, time) {
-        if (lobby.started) return;
-        const players = [...lobby.players.values()];
-        const hosts = players.filter(player => player.host).sort((a, b) => a.host - b.host);
-        const crew = players.filter(player => player.seats.size);
-        const ready = hosts.some(host => host.host === 1) &&
-            (!lobby.requiresSecond || hosts.length === 2) &&
-            crew.every(player => player.ready) &&
-            hosts.every(host => crewFor(players, host.host).length || host.observing);
-        if (!ready) lobby.startsAt = undefined;
-        else if (lobby.startsAt === undefined) lobby.startsAt = time + 5000;
-        else if (time >= lobby.startsAt) {
-            lobby.roster = hosts.map(host => host.host);
-            lobby.session = createRoom(lobby.expires, lobby.roster);
-            for (const player of players) {
-                if (player.host) player.connection = lobby.session.hosts?.find(host => host.peer === player.host) ?? lobby.session.host;
-                else if (player.seats.size) {
-                    const seat = player.seats.values().next().value;
-                    player.connection = issueStation(lobby.session.room, seat.station, seat.rating, seat.ship);
-                }
-            }
-            lobby.started = true;
-            lobby.startsAt = undefined;
-        }
-    }
+	function maintain(lobby, time) {
+		if (lobby.started) return;
+		const players = [...lobby.players.values()];
+		const hosts = players.filter((player) => player.host).sort((a, b) => a.host - b.host);
+		const crew = players.filter((player) => player.seats.size);
+		const ready =
+			hosts.some((host) => host.host === 1) &&
+			(!lobby.requiresSecond || hosts.length === 2) &&
+			crew.every((player) => player.ready) &&
+			hosts.every((host) => crewFor(players, host.host).length || host.observing);
+		if (!ready) lobby.startsAt = undefined;
+		else if (lobby.startsAt === undefined) lobby.startsAt = time + 5000;
+		else if (time >= lobby.startsAt) {
+			lobby.roster = hosts.map((host) => host.host);
+			lobby.session = createRoom(lobby.expires, lobby.roster);
+			for (const player of players) {
+				if (player.host)
+					player.connection =
+						lobby.session.hosts?.find((host) => host.peer === player.host) ?? lobby.session.host;
+				else if (player.seats.size) {
+					const seat = player.seats.values().next().value;
+					player.connection = issueStation(lobby.session.room, seat.station, seat.rating, seat.ship);
+				}
+			}
+			lobby.started = true;
+			lobby.startsAt = undefined;
+		}
+	}
 
-    function addPlayer(lobby, host, name, time, monitors) {
-        const id = randomBytes(24).toString("base64url");
-        const player = { host, name, lastSeen: time, seats: new Map(), ready: false, observing: false, monitors };
-        lobby.players.set(id, player);
-        return [id, player];
-    }
+	function addPlayer(lobby, host, name, time, monitors) {
+		const id = randomBytes(24).toString("base64url");
+		const player = { host, name, lastSeen: time, seats: new Map(), ready: false, observing: false, monitors };
+		lobby.players.set(id, player);
+		return [id, player];
+	}
 
-    function view(lobby, player, time) {
-        const players = [...lobby.players.values()];
-        const ships = [1, ...(players.some(entry => entry.host === 2) || lobby.requiresSecond ? [2] : [])];
-        const seat = player.seats.values().next().value;
-        const waitingForHost = lobby.started && !player.host && Boolean(player.connection) &&
-            !hostOnline(lobby.session.room, seat.ship);
-        return {
-            code: lobby.code, game: lobby.game, fit: lobby.fit,
-            host: Boolean(player.host), hostShip: player.host || null, station: seat?.station ?? null,
-            ship: seat?.ship ?? null, rating: seat?.rating ?? 3, monitors: player.monitors,
-            canHostShip: Boolean(lobby.secondShip && (!lobby.saved || lobby.requiresSecond) &&
-                !player.host && !players.some(entry => entry.host === 2)),
-            missingHost: lobby.requiresSecond && !players.some(entry => entry.host === 2),
-            ready: player.ready, observing: player.observing, started: lobby.started,
-            waitingForHost,
-            canObserve: Boolean(player.host && !crewFor(players, player.host).length),
-            countdown: lobby.startsAt === undefined ? null : Math.max(0, Math.ceil((lobby.startsAt - time) / 1000)),
-            stations: ships.flatMap(ship => Object.entries(lobby.stations).map(([id, name]) => {
-                const key = `${ship}:${id}`;
-                const owner = players.find(entry => entry.seats.has(key));
-                const assignment = owner?.seats.get(key);
-                return { id, name, ship, mine: owner === player, occupant: owner?.name ?? null, rating: assignment?.rating ?? null,
-                    ready: owner?.ready ?? false, monitor: owner === player ? assignment?.monitor ?? null : undefined };
-            })),
-            launch: waitingForHost ? undefined : player.connection && {
-                room: lobby.session.room, ...player.connection, host: Boolean(player.host), roster: lobby.roster,
-                ship: player.host || seat?.ship, station: seat?.station ?? null, rating: seat?.rating ?? null,
-                saved: lobby.saved, snapshot: player.host ? lobby.snapshot : undefined,
-                displays: [...player.seats.values()].filter(seat => seat.monitor)
-                    .map(({ station, monitor }) => ({ station, monitor })),
-                crew: player.host ? players.flatMap(entry => [...entry.seats.values()].map(assignment => ({
-                    peer: entry.connection.peer, station: assignment.station, rating: assignment.rating,
-                    ...(lobby.roster.length > 1 ? { ship: assignment.ship } : {}),
-                }))) : undefined,
-            },
-        };
-    }
+	function view(lobby, player, time) {
+		const players = [...lobby.players.values()];
+		const ships = [1, ...(players.some((entry) => entry.host === 2) || lobby.requiresSecond ? [2] : [])];
+		const seat = player.seats.values().next().value;
+		const waitingForHost =
+			lobby.started && !player.host && Boolean(player.connection) && !hostOnline(lobby.session.room, seat.ship);
+		return {
+			code: lobby.code,
+			game: lobby.game,
+			fit: lobby.fit,
+			host: Boolean(player.host),
+			hostShip: player.host || null,
+			station: seat?.station ?? null,
+			ship: seat?.ship ?? null,
+			rating: seat?.rating ?? 3,
+			monitors: player.monitors,
+			canHostShip: Boolean(
+				lobby.secondShip &&
+				(!lobby.saved || lobby.requiresSecond) &&
+				!player.host &&
+				!players.some((entry) => entry.host === 2),
+			),
+			missingHost: lobby.requiresSecond && !players.some((entry) => entry.host === 2),
+			ready: player.ready,
+			observing: player.observing,
+			started: lobby.started,
+			waitingForHost,
+			canObserve: Boolean(player.host && !crewFor(players, player.host).length),
+			countdown: lobby.startsAt === undefined ? null : Math.max(0, Math.ceil((lobby.startsAt - time) / 1000)),
+			stations: ships.flatMap((ship) =>
+				Object.entries(lobby.stations).map(([id, name]) => {
+					const key = `${ship}:${id}`;
+					const owner = players.find((entry) => entry.seats.has(key));
+					const assignment = owner?.seats.get(key);
+					return {
+						id,
+						name,
+						ship,
+						mine: owner === player,
+						occupant: owner?.name ?? null,
+						rating: assignment?.rating ?? null,
+						ready: owner?.ready ?? false,
+						monitor: owner === player ? (assignment?.monitor ?? null) : undefined,
+					};
+				}),
+			),
+			launch: waitingForHost
+				? undefined
+				: player.connection && {
+						room: lobby.session.room,
+						...player.connection,
+						host: Boolean(player.host),
+						roster: lobby.roster,
+						ship: player.host || seat?.ship,
+						station: seat?.station ?? null,
+						rating: seat?.rating ?? null,
+						saved: lobby.saved,
+						snapshot: player.host ? lobby.snapshot : undefined,
+						displays: [...player.seats.values()]
+							.filter((seat) => seat.monitor)
+							.map(({ station, monitor }) => ({ station, monitor })),
+						crew: player.host
+							? players.flatMap((entry) =>
+									[...entry.seats.values()].map((assignment) => ({
+										peer: entry.connection.peer,
+										station: assignment.station,
+										rating: assignment.rating,
+										...(lobby.roster.length > 1 ? { ship: assignment.ship } : {}),
+									})),
+								)
+							: undefined,
+					},
+		};
+	}
 
-    function dispatch(action, body, time) {
-        if (action === "create") {
-            for (const [code, lobby] of lobbies) {
-                if (time >= lobby.expires || (!lobby.started && time - lobby.created >= presenceTimeout &&
-                    ![...lobby.players.values()].some(player => player.host && time - player.lastSeen < presenceTimeout))) {
-                    lobbies.delete(code);
-                }
-            }
-            if (lobbies.size >= maxLobbies) throw new LobbyError(503, "The lobby service is full.");
-            const game = typeof body.game === "string" && Object.hasOwn(games, body.game) && games[body.game];
-            if (!game || (game.fits && (typeof body.fit !== "string" || !Object.hasOwn(game.fits, body.fit)))) {
-                throw new LobbyError(400, "Select a supported game and ship fit.");
-            }
-            let code;
-            do {
-                code = Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join("");
-            } while (lobbies.has(code));
-            const secondShip = game.secondShip && !["bridge", "example-mod"].includes(body.fit);
-            if (body.snapshot !== undefined && (!secondShip || typeof body.snapshot !== "string" ||
-                body.snapshot.length > 1024 * 1024 || !body.saved)) {
-                throw new LobbyError(400, "Invalid shared save.");
-            }
-            if (body.twoShips && !body.snapshot)
-                throw new LobbyError(400, "A two-ship lobby needs the shared starting save.");
-            const lobby = {
-                code, game: body.game, fit: game.fits ? body.fit : null, created: time,
-                expires: time + sessionLifetime, players: new Map(), started: false, nextPlayer: 1,
-                saved: body.saved === true, snapshot: body.snapshot, secondShip, requiresSecond: secondShip && body.twoShips === true,
-                stations: stationCatalog[body.game]?.[body.fit] ?? stationCatalog[body.game]?.default ?? game.stationCatalog?.[body.fit] ?? game.stations,
-            };
-            const [participant, host] = addPlayer(lobby, 1, "Host", time, body.monitors === true ? [] : undefined);
-            lobbies.set(code, lobby);
-            return { participant, state: view(lobby, host, time) };
-        }
+	function dispatch(action, body, time) {
+		if (action === "create") {
+			for (const [code, lobby] of lobbies) {
+				if (
+					time >= lobby.expires ||
+					(!lobby.started &&
+						time - lobby.created >= presenceTimeout &&
+						![...lobby.players.values()].some(
+							(player) => player.host && time - player.lastSeen < presenceTimeout,
+						))
+				) {
+					lobbies.delete(code);
+				}
+			}
+			if (lobbies.size >= maxLobbies) throw new LobbyError(503, "The lobby service is full.");
+			const game = typeof body.game === "string" && Object.hasOwn(games, body.game) && games[body.game];
+			if (!game || (game.fits && (typeof body.fit !== "string" || !Object.hasOwn(game.fits, body.fit)))) {
+				throw new LobbyError(400, "Select a supported game and ship fit.");
+			}
+			let code;
+			do {
+				code = Array.from({ length: 6 }, () => alphabet[randomInt(alphabet.length)]).join("");
+			} while (lobbies.has(code));
+			const secondShip = game.secondShip && !["bridge", "example-mod"].includes(body.fit);
+			if (
+				body.snapshot !== undefined &&
+				(!secondShip || typeof body.snapshot !== "string" || body.snapshot.length > 1024 * 1024 || !body.saved)
+			) {
+				throw new LobbyError(400, "Invalid shared save.");
+			}
+			if (body.twoShips && !body.snapshot)
+				throw new LobbyError(400, "A two-ship lobby needs the shared starting save.");
+			const lobby = {
+				code,
+				game: body.game,
+				fit: game.fits ? body.fit : null,
+				created: time,
+				expires: time + sessionLifetime,
+				players: new Map(),
+				started: false,
+				nextPlayer: 1,
+				saved: body.saved === true,
+				snapshot: body.snapshot,
+				secondShip,
+				requiresSecond: secondShip && body.twoShips === true,
+				stations:
+					stationCatalog[body.game]?.[body.fit] ??
+					stationCatalog[body.game]?.default ??
+					game.stationCatalog?.[body.fit] ??
+					game.stations,
+			};
+			const [participant, host] = addPlayer(lobby, 1, "Host", time, body.monitors === true ? [] : undefined);
+			lobbies.set(code, lobby);
+			return { participant, state: view(lobby, host, time) };
+		}
 
-        const code = normalizeLobbyCode(body.code);
-        if (!code) {
-            throw new LobbyError(400, "Enter a six-character join code.");
-        }
-        const lobby = lobbies.get(code);
-        if (!lobby || time >= lobby.expires) throw new LobbyError(404, "Join code is invalid or expired.");
-        expirePlayers(lobby, time);
-        // Apply a leave, unready or selection before evaluating the deadline.
-        // Presence expiry and start still use the same authoritative clock.
-        if (action === "join") maintain(lobby, time);
-        if (action === "join") {
-            if (lobby.game !== body.game) throw new LobbyError(409, `This code is for ${games[lobby.game].title}.`);
-            if (lobby.started) throw new LobbyError(409, "This mission has already started.");
-            if (![...lobby.players.values()].some(player => player.host === 1)) throw new LobbyError(410, "The host left the lobby.");
-            if (lobby.players.size >= maxPlayers) throw new LobbyError(409, "This lobby is full.");
-            const [participant, player] = addPlayer(lobby, 0, `Player ${lobby.nextPlayer++}`, time, body.monitors === true ? [] : undefined);
-            return { participant, state: view(lobby, player, time) };
-        }
+		const code = normalizeLobbyCode(body.code);
+		if (!code) {
+			throw new LobbyError(400, "Enter a six-character join code.");
+		}
+		const lobby = lobbies.get(code);
+		if (!lobby || time >= lobby.expires) throw new LobbyError(404, "Join code is invalid or expired.");
+		expirePlayers(lobby, time);
+		// Apply a leave, unready or selection before evaluating the deadline.
+		// Presence expiry and start still use the same authoritative clock.
+		if (action === "join") maintain(lobby, time);
+		if (action === "join") {
+			if (lobby.game !== body.game) throw new LobbyError(409, `This code is for ${games[lobby.game].title}.`);
+			if (lobby.started) throw new LobbyError(409, "This mission has already started.");
+			if (![...lobby.players.values()].some((player) => player.host === 1))
+				throw new LobbyError(410, "The host left the lobby.");
+			if (lobby.players.size >= maxPlayers) throw new LobbyError(409, "This lobby is full.");
+			const [participant, player] = addPlayer(
+				lobby,
+				0,
+				`Player ${lobby.nextPlayer++}`,
+				time,
+				body.monitors === true ? [] : undefined,
+			);
+			return { participant, state: view(lobby, player, time) };
+		}
 
-        const player = lobby.players.get(body.participant);
-        if (!player) {
-            throw new LobbyError(410, "Your lobby connection expired. Return to the main menu to rejoin.");
-        }
-        player.lastSeen = time;
-        if (action === "status") {
-            maintain(lobby, time);
-            return { state: view(lobby, player, time) };
-        }
-        if (lobby.started) throw new LobbyError(409, "This mission has already started.");
+		const player = lobby.players.get(body.participant);
+		if (!player) {
+			throw new LobbyError(410, "Your lobby connection expired. Return to the main menu to rejoin.");
+		}
+		player.lastSeen = time;
+		if (action === "status") {
+			maintain(lobby, time);
+			return { state: view(lobby, player, time) };
+		}
+		if (lobby.started) throw new LobbyError(409, "This mission has already started.");
 
-        switch (action) {
-            case "host-ship":
-                if (!lobby.secondShip || player.host || [...lobby.players.values()].some(entry => entry.host === 2)) {
-                    throw new LobbyError(409, "The second ship is unavailable.");
-                }
-                if (lobby.saved && !lobby.requiresSecond)
-                    throw new LobbyError(409, "This saved mission has one ship.");
-                player.host = 2;
-                player.seats.clear();
-                player.ready = false;
-                lobby.startsAt = undefined;
-                break;
-            case "monitors": {
-                if (!player.monitors || !Array.isArray(body.monitors) || !body.monitors.length ||
-                    body.monitors.length > 32 || new Set(body.monitors).size !== body.monitors.length ||
-                    !body.monitors.every(id => typeof id === "string" && /^[0-9a-f]{40}$/.test(id))) {
-                    throw new LobbyError(400, "Invalid display list.");
-                }
-                const primary = player.monitors[0];
-                player.monitors = body.monitors;
-                for (const seat of player.seats.values()) {
-                    if (!body.monitors.includes(seat.monitor) || (primary && primary !== body.monitors[0])) {
-                        seat.monitor = null;
-                        player.ready = false;
-                        lobby.startsAt = undefined;
-                    }
-                }
-                break;
-            }
-            case "select": {
-                const { station, rating, monitor } = body;
-                const ship = body.ship ?? 1;
-                const key = `${ship}:${station}`;
-                if (typeof station !== "string" || !Object.hasOwn(lobby.stations, station) || ![1, 2, 3].includes(rating)) {
-                    throw new LobbyError(400, "Choose a station and a rating from one to three stars.");
-                }
-                if (![1, 2].includes(ship) || ![...lobby.players.values()].some(entry => entry.host === ship) ||
-                    (player.host && player.host !== ship)) throw new LobbyError(409, "That ship is unavailable.");
-                if ([...lobby.players.values()].some(entry => entry !== player && entry.seats.has(key))) {
-                    throw new LobbyError(409, "That station is occupied.");
-                }
-                const localDisplay = player.monitors;
-                if (localDisplay && [...player.seats.values()].some(seat => seat.ship !== ship)) {
-                    throw new LobbyError(409, "Release your stations before choosing another ship.");
-                }
-                if (localDisplay && (!localDisplay.includes(monitor) || [...player.seats.entries()].filter(
-                    ([other, seat]) => other !== key && seat.monitor === monitor).length >= (localDisplay[0] === monitor ? 2 : 3))) {
-                    throw new LobbyError(409, "Choose a display with an available station position.");
-                }
-                const previous = player.seats.get(key);
-                if (!previous || rating !== previous.rating || (localDisplay && monitor !== previous.monitor)) {
-                    if (!localDisplay) player.seats.clear();
-                    player.seats.set(key, { ship, station, rating, monitor: localDisplay ? monitor : null });
-                    player.observing = false;
-                    player.ready = false;
-                    lobby.startsAt = undefined;
-                    for (const entry of lobby.players.values()) if (entry.host === ship) entry.observing = false;
-                }
-                break;
-            }
-            case "ready":
-                if (typeof body.ready !== "boolean" || (!player.seats.size &&
-                    (!player.host || crewFor([...lobby.players.values()], player.host).length)) ||
-                    (body.ready && player.monitors && [...player.seats.values()].some(seat => !seat.monitor))) {
-                    throw new LobbyError(409, "Select a station before getting ready.");
-                }
-                if (player.seats.size) player.ready = body.ready;
-                else player.observing = body.ready;
-                break;
-            case "release":
-                player.seats.delete(body.station ? `${body.ship ?? (player.host || 1)}:${body.station}` : player.seats.keys().next().value);
-                player.ready = false;
-                player.observing = false;
-                lobby.startsAt = undefined;
-                break;
-            case "leave":
-                if (player.host === 1) lobbies.delete(code);
-                else removePlayer(lobby, body.participant, player);
-                return {};
-            default:
-                throw new LobbyError(404, "Unknown lobby action.");
-        }
-        maintain(lobby, time);
-        return { state: view(lobby, player, time) };
-    }
+		switch (action) {
+			case "host-ship":
+				if (!lobby.secondShip || player.host || [...lobby.players.values()].some((entry) => entry.host === 2)) {
+					throw new LobbyError(409, "The second ship is unavailable.");
+				}
+				if (lobby.saved && !lobby.requiresSecond) throw new LobbyError(409, "This saved mission has one ship.");
+				player.host = 2;
+				player.seats.clear();
+				player.ready = false;
+				lobby.startsAt = undefined;
+				break;
+			case "monitors": {
+				if (
+					!player.monitors ||
+					!Array.isArray(body.monitors) ||
+					!body.monitors.length ||
+					body.monitors.length > 32 ||
+					new Set(body.monitors).size !== body.monitors.length ||
+					!body.monitors.every((id) => typeof id === "string" && /^[0-9a-f]{40}$/.test(id))
+				) {
+					throw new LobbyError(400, "Invalid display list.");
+				}
+				const primary = player.monitors[0];
+				player.monitors = body.monitors;
+				for (const seat of player.seats.values()) {
+					if (!body.monitors.includes(seat.monitor) || (primary && primary !== body.monitors[0])) {
+						seat.monitor = null;
+						player.ready = false;
+						lobby.startsAt = undefined;
+					}
+				}
+				break;
+			}
+			case "select": {
+				const { station, rating, monitor } = body;
+				const ship = body.ship ?? 1;
+				const key = `${ship}:${station}`;
+				if (
+					typeof station !== "string" ||
+					!Object.hasOwn(lobby.stations, station) ||
+					![1, 2, 3].includes(rating)
+				) {
+					throw new LobbyError(400, "Choose a station and a rating from one to three stars.");
+				}
+				if (
+					![1, 2].includes(ship) ||
+					![...lobby.players.values()].some((entry) => entry.host === ship) ||
+					(player.host && player.host !== ship)
+				)
+					throw new LobbyError(409, "That ship is unavailable.");
+				if ([...lobby.players.values()].some((entry) => entry !== player && entry.seats.has(key))) {
+					throw new LobbyError(409, "That station is occupied.");
+				}
+				const localDisplay = player.monitors;
+				if (localDisplay && [...player.seats.values()].some((seat) => seat.ship !== ship)) {
+					throw new LobbyError(409, "Release your stations before choosing another ship.");
+				}
+				if (
+					localDisplay &&
+					(!localDisplay.includes(monitor) ||
+						[...player.seats.entries()].filter(([other, seat]) => other !== key && seat.monitor === monitor)
+							.length >= (localDisplay[0] === monitor ? 2 : 3))
+				) {
+					throw new LobbyError(409, "Choose a display with an available station position.");
+				}
+				const previous = player.seats.get(key);
+				if (!previous || rating !== previous.rating || (localDisplay && monitor !== previous.monitor)) {
+					if (!localDisplay) player.seats.clear();
+					player.seats.set(key, { ship, station, rating, monitor: localDisplay ? monitor : null });
+					player.observing = false;
+					player.ready = false;
+					lobby.startsAt = undefined;
+					for (const entry of lobby.players.values()) if (entry.host === ship) entry.observing = false;
+				}
+				break;
+			}
+			case "ready":
+				if (
+					typeof body.ready !== "boolean" ||
+					(!player.seats.size &&
+						(!player.host || crewFor([...lobby.players.values()], player.host).length)) ||
+					(body.ready && player.monitors && [...player.seats.values()].some((seat) => !seat.monitor))
+				) {
+					throw new LobbyError(409, "Select a station before getting ready.");
+				}
+				if (player.seats.size) player.ready = body.ready;
+				else player.observing = body.ready;
+				break;
+			case "release":
+				player.seats.delete(
+					body.station
+						? `${body.ship ?? (player.host || 1)}:${body.station}`
+						: player.seats.keys().next().value,
+				);
+				player.ready = false;
+				player.observing = false;
+				lobby.startsAt = undefined;
+				break;
+			case "leave":
+				if (player.host === 1) lobbies.delete(code);
+				else removePlayer(lobby, body.participant, player);
+				return {};
+			default:
+				throw new LobbyError(404, "Unknown lobby action.");
+		}
+		maintain(lobby, time);
+		return { state: view(lobby, player, time) };
+	}
 
-    return async (request, response) => {
-        function reply(status, body) {
-            response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-            response.end(JSON.stringify(body));
-        }
-        if (request.method !== "POST") return reply(405, { error: "Use POST for lobby requests." });
-        if (!/^application\/json(?:\s*;|$)/i.test(request.headers["content-type"] ?? "")) {
-            return reply(415, { error: "Send lobby requests as JSON." });
-        }
-        try {
-            let text = "";
-            for await (const chunk of request) {
-                text += chunk;
-                if (text.length > (request.url === "/api/lobbies/create" ? 2 * 1024 * 1024 : 4096))
-                    throw new LobbyError(413, "Lobby request is too large.");
-            }
-            const body = JSON.parse(text);
-            if (!body || typeof body !== "object" || Array.isArray(body)) throw new SyntaxError();
-            const action = new URL(request.url, "http://localhost").pathname.slice("/api/lobbies/".length);
-            reply(200, dispatch(action, body, now()));
-        } catch (error) {
-            if (error instanceof LobbyError) reply(error.status, { error: error.message });
-            else if (error instanceof SyntaxError) reply(400, { error: "Invalid lobby request." });
-            else reply(500, { error: "The lobby service could not complete that request." });
-        }
-    };
+	return async (request, response) => {
+		function reply(status, body) {
+			response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+			response.end(JSON.stringify(body));
+		}
+		if (request.method !== "POST") return reply(405, { error: "Use POST for lobby requests." });
+		if (!/^application\/json(?:\s*;|$)/i.test(request.headers["content-type"] ?? "")) {
+			return reply(415, { error: "Send lobby requests as JSON." });
+		}
+		try {
+			let text = "";
+			for await (const chunk of request) {
+				text += chunk;
+				if (text.length > (request.url === "/api/lobbies/create" ? 2 * 1024 * 1024 : 4096))
+					throw new LobbyError(413, "Lobby request is too large.");
+			}
+			const body = JSON.parse(text);
+			if (!body || typeof body !== "object" || Array.isArray(body)) throw new SyntaxError();
+			const action = new URL(request.url, "http://localhost").pathname.slice("/api/lobbies/".length);
+			reply(200, dispatch(action, body, now()));
+		} catch (error) {
+			if (error instanceof LobbyError) reply(error.status, { error: error.message });
+			else if (error instanceof SyntaxError) reply(400, { error: "Invalid lobby request." });
+			else reply(500, { error: "The lobby service could not complete that request." });
+		}
+	};
 }
