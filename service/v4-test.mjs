@@ -129,10 +129,13 @@ test("All Stations Engage Pages clients can host, join and share an invite", asy
     try {
         const catalog = await (await fetch(base + "/api/lobby-games")).json();
         assert.equal(catalog[game].title, "All Stations Engage");
-        const broadside = await post("create", { game, fit: "combat-waves-broadside-v2" });
-        assert.deepEqual(broadside.state.designChoices, ["Cruiser", "Gunship"]);
+        assert.equal(catalog[game].requireAllReady, true);
+        const duel = await post("create", { game, fit: "test-duel", design: "cruiser" });
+        assert.equal(duel.state.shipDesign, "Cruiser");
+        assert.equal(duel.state.ships[0].design, "cruiser");
+        assert.deepEqual(duel.state.designChoices, ["Cruiser", "Gunship"]);
         const gunship = await post("design", {
-            code: broadside.state.code, participant: broadside.participant, design: "Gunship",
+            code: duel.state.code, participant: duel.participant, design: "Gunship",
         });
         assert.equal(gunship.state.selectedDesign, "Gunship");
         assert.deepEqual(gunship.state.stations.filter(s => s.ship === 1).map(s => s.id),
@@ -143,9 +146,15 @@ test("All Stations Engage Pages clients can host, join and share an invite", asy
         const other = await fetch(api + "create", { method: "OPTIONS", headers: { Origin: "https://other.example" } });
         assert.equal(other.headers.get("access-control-allow-origin"), null);
         assert.equal((await fetch(base + "/ase/api/sessions", { headers })).status, 404);
-        const host = await post("create", { game });
+        const host = await post("create", { game, design: "gunship" });
+        assert.equal(host.state.shipDesign, "Gunship");
+        assert.equal(host.state.choosingPlayers, 0);
+        assert.equal(host.state.playing, false);
         const { code } = host.state;
+        const playing = await post("play", { code, participant: host.participant, playing: true });
+        assert.equal(playing.state.playing, true);
         const guest = await post("join", { game, code });
+        assert.equal(guest.state.choosingPlayers, 2);
         assert.equal(guest.state.connectedPlayers, 2);
         assert.equal(guest.state.host, false);
         const status = await post("status", { code, participant: host.participant });
@@ -157,14 +166,14 @@ test("All Stations Engage Pages clients can host, join and share an invite", asy
         const target = new URL(play.headers.get("location"));
         assert.equal(target.origin + target.pathname, origin + "/project-phoenix-v4/");
         assert.equal(target.searchParams.get("args"), "-BridgeInvite=" + code);
-        const pilot = { code: broadside.state.code, participant: broadside.participant };
+        const pilot = { code: duel.state.code, participant: duel.participant };
         await post("select", { ...pilot, station: "helm", rating: 2 });
         let started = await post("ready", { ...pilot, ready: true });
         for (let poll = 0; !started.state.launch && poll < 7; ++poll) {
             await new Promise(resolve => setTimeout(resolve, 1000));
             started = await post("status", pilot);
         }
-        assert.deepEqual(started.state.launch.designs, ["waves-broadside-v2-gunship"]);
+        assert.deepEqual(started.state.launch.designs, ["gunship"]);
         const live = await post("live", pilot);
         assert.equal(live.crew[0].station, "helm");
         assert.equal((await post("live", { ...pilot, end: true })).ended, true);

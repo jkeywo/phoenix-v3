@@ -77,14 +77,23 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, closeRoom = 
         }
     }
 
+    function isPlaying(player) {
+        return !player.host || player.playing || player.seats.size > 0;
+    }
+
+    function isReady(player) {
+        if (player.gm) return player.gmReady;
+        return player.seats.size > 0 && [...player.seats.values()].every(seat => seat.ready);
+    }
+
     function maintain(lobby, time) {
         if (lobby.started) return;
         const players = [...lobby.players.values()];
         const hosts = players.filter(player => player.host).sort((a, b) => a.host - b.host);
-        const crew = players.flatMap(player => [...player.seats.values()]);
+
         const ready = hosts.some(host => host.host === 1) &&
             (!lobby.requiresSecond || hosts.length === 2) &&
-            crew.every(seat => seat.ready) &&
+            players.every(p => lobby.requireAllReady ? !isPlaying(p) || isReady(p) : !p.seats.size || isReady(p)) &&
             hosts.every(host => crewFor(players, host.host).length || host.observing);
         if (!ready) lobby.startsAt = undefined;
         else if (lobby.startsAt === undefined) lobby.startsAt = time + 5000;
@@ -119,7 +128,7 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, closeRoom = 
         const ships = [1, ...(players.some(entry => entry.host === 2) || lobby.requiresSecond ? [2] : [])];
         const slots = player.host ? [player.host] : [...ships];
         if (canStaffScenario(lobby, player)) slots.unshift(0);
-        const seatsReady = entry => entry.seats.size > 0 && [...entry.seats.values()].every(row => row.ready);
+        const participants = lobby.requireAllReady ? players.filter(isPlaying) : players;
         const seat = [...player.seats.values()].find(row => row.ship);
         const waitingForHost = lobby.started && !player.host && !player.gm && Boolean(player.connection && seat) &&
             (!hostOnline(lobby.session.room, seat.ship) || (player.pendingRevision &&
@@ -127,8 +136,21 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, closeRoom = 
         const designLabel = id => games[lobby.game].designLabels?.[id] ?? id;
         return {
             code: lobby.code, game: lobby.game, fit: lobby.fit,
-            fleet: ships.length > 1, connectedPlayers: players.length,
-            readyPlayers: players.filter(entry => entry.seats.size ? seatsReady(entry) : entry.observing).length,
+            fleet: ships.length > 1, connectedPlayers: participants.length,
+            ...(lobby.requireAllReady ? {
+                playing: Boolean(player.playing),
+                choosingPlayers: participants.filter(p => !p.gm && !p.seats.size).length,
+                emptyShips: ships.filter(ship => players.some(p => p.host === ship && !p.observing) &&
+                    !crewFor(players, ship).length),
+                shipDesign: player.host ? designLabel(lobby.designs?.[player.host - 1]) : undefined,
+            } : {}),
+            ...(lobby.designs ? {
+                ships: ships.map(ship => ({
+                    ship, design: lobby.designs[ship - 1],
+                    hosted: players.some(entry => entry.host === ship),
+                })),
+            } : {}),
+            readyPlayers: participants.filter(p => (lobby.requireAllReady || p.seats.size) ? isReady(p) : p.observing).length,
             ...(lobby.designs && player.host && !lobby.saved ? {
                 designChoices: lobby.designChoices[player.host - 1].map(designLabel),
                 selectedDesign: designLabel(lobby.designs[player.host - 1]),
@@ -140,7 +162,7 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, closeRoom = 
             canHostShip: Boolean(!lobby.started && !player.gm && lobby.secondShip && (!lobby.saved || lobby.requiresSecond) &&
                 !player.host && !players.some(entry => entry.host === 2)),
             missingHost: lobby.requiresSecond && !players.some(entry => entry.host === 2),
-            ready: seatsReady(player), observing: player.observing, started: lobby.started,
+            ready: isReady(player), observing: player.observing, started: lobby.started,
             waitingForHost,
             canObserve: Boolean(player.host && !crewFor(players, player.host).length),
             countdown: lobby.startsAt === undefined ? null : Math.max(0, Math.ceil((lobby.startsAt - time) / 1000)),
@@ -207,6 +229,7 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, closeRoom = 
             const lobby = {
                 code, game: body.game, fit: game.fits ? fit : null, created: time,
                 expires: time + sessionLifetime, players: new Map(), started: false, nextPlayer: 1,
+                requireAllReady: game.requireAllReady === true,
                 saved: body.saved === true, snapshot: body.snapshot, snapshotBytes, secondShip, requiresSecond: secondShip && body.twoShips === true,
                 stations: stationCatalog[body.game]?.[fit] ?? stationCatalog[body.game]?.default ?? game.stationCatalog?.[fit] ?? game.stations,
                 secondStations: game.secondStationCatalog?.[fit],
@@ -214,6 +237,11 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, closeRoom = 
                 designStations: stationCatalog[body.game]?.[fit] ? undefined : game.designStations,
                 designs: game.hostDesigns?.[fit]?.map(choices => choices[0]),
             };
+            if (body.design !== undefined) {
+                if (lobby.saved || !lobby.designChoices?.[0]?.includes(body.design))
+                    throw new LobbyError(400, "Choose an available starting ship for this mission.");
+                lobby.designs[0] = body.design;
+            }
             if (lobby.designs && lobby.saved) {
                 // Single-host saves stay on the host. Only the validated design list travels to the lobby.
                 let designs = body.hostDesigns;
@@ -241,6 +269,10 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, closeRoom = 
         const lobby = lobbies.get(code);
         if (!lobby || time >= lobby.expires) throw new LobbyError(404, "Join code is invalid or expired.");
         expirePlayers(lobby, time);
+        if (!lobby.started && ![...lobby.players.values()].some(entry => entry.host === 1)) {
+            lobbies.delete(code);
+            throw new LobbyError(410, "The host left the lobby.");
+        }
         // Apply a leave, unready or selection before evaluating the deadline.
         // Presence expiry and start still use the same authoritative clock.
         if (action === "join") maintain(lobby, time);
@@ -252,9 +284,9 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, closeRoom = 
                     if (!member.host && !member.gm && !member.seats.size && time - member.lastSeen > 30000) lobby.players.delete(id);
                 }
             }
-            if (![...lobby.players.values()].some(player => player.host === 1)) throw new LobbyError(410, "The host left the lobby.");
             if (lobby.players.size >= maxPlayers) throw new LobbyError(409, "This lobby is full.");
             const [participant, player] = addPlayer(lobby, 0, `Player ${lobby.nextPlayer++}`, time, body.monitors === true ? [] : undefined);
+            if (lobby.requireAllReady) lobby.startsAt = undefined;
             player.late = lobby.started;
             return { participant, state: view(lobby, player, time) };
         }
@@ -309,10 +341,24 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, closeRoom = 
         }
 
         switch (action) {
+            case "play":
+                if (!lobby.requireAllReady || !player.host || typeof body.playing !== "boolean")
+                    throw new LobbyError(409, "Only a viewscreen can switch to station selection.");
+                player.playing = body.playing;
+                break;
+            case "change-ship":
+                if (!lobby.requireAllReady || player.host)
+                    throw new LobbyError(409, "Only a guest can change ships.");
+                player.seats.clear();
+                player.gm = false;
+                player.gmReady = false;
+                lobby.startsAt = undefined;
+                break;
             case "follow":
                 if (!issueGm || player.host || player.seats.size || [...lobby.players.values()].some(other => other.gm && other !== player))
                     throw new LobbyError(409, "The shipless GM role is unavailable.");
                 player.gm = !player.gm;
+                player.gmReady = false;
                 break;
             case "design": {
                 const choices = lobby.designChoices?.[player.host - 1];
@@ -345,7 +391,13 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, closeRoom = 
                 }
                 if (lobby.saved && !lobby.requiresSecond)
                     throw new LobbyError(409, "This saved mission has one ship.");
+                if (body.design !== undefined) {
+                    if (lobby.saved || !lobby.designChoices?.[1]?.includes(body.design))
+                        throw new LobbyError(409, "Choose an available design for the second ship.");
+                    lobby.designs[1] = body.design;
+                }
                 player.host = 2;
+                player.playing = false;
                 if (player.desktop) player.monitors = [];
                 player.seats.clear();
                 lobby.startsAt = undefined;
@@ -419,10 +471,16 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, closeRoom = 
             case "observe":
             case "ready": {
                 if (typeof body.ready !== "boolean") throw new LobbyError(400, "Expected a readiness choice.");
-                if (action === "observe" || (!player.seats.size && body.station === undefined && body.ship === undefined)) {
+                if (action === "ready" && lobby.requireAllReady && player.gm) {
+                    player.gmReady = body.ready;
+                    break;
+                }
+                if (action === "observe" || (!lobby.requireAllReady && !player.seats.size &&
+                    body.station === undefined && body.ship === undefined)) {
                     if (!player.host || crewFor([...lobby.players.values()], player.host).length)
                         throw new LobbyError(409, "AI launch requires an empty ship.");
                     player.observing = body.ready;
+                    if (lobby.requireAllReady && body.ready && !player.seats.size) player.playing = false;
                     break;
                 }
                 const seat = player.seats.get(ownedKey(body, player));
@@ -437,7 +495,10 @@ export function createLobbyApi({ createRoom, issueStation, issueGm, closeRoom = 
                 break;
             case "leave":
                 if (player.host === 1) lobbies.delete(code);
-                else removePlayer(lobby, body.participant, player);
+                else {
+                    removePlayer(lobby, body.participant, player);
+                    if (lobby.requireAllReady) maintain(lobby, time);
+                }
                 return {};
             default:
                 throw new LobbyError(404, "Unknown lobby action.");
